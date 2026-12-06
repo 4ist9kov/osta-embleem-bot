@@ -3,7 +3,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -15,11 +15,17 @@ SELLERS = {
     "Teadjamees": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Teadjamees",
     "Moment7": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Moment7",
 }
+
 KEYWORD = "embleem"
 SEEN_FILE = Path("seen.json")
-TIMEOUT = 25
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"}
+TIMEOUT = 40
 ID_RE = re.compile(r"(\d{6,})")
+LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://(?:www\.)?osta\.ee/[^)]+?-?(\d{6,})\.html[^)]*)\)")
+PRICE_RE = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d+(?:[.,]\d{1,2})?)", re.I)
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 OstaEmbleemMonitor/1.0"
+}
 
 def load_seen():
     if not SEEN_FILE.exists():
@@ -30,84 +36,118 @@ def load_seen():
         return set()
 
 def save_seen(ids):
-    SEEN_FILE.write_text(json.dumps(sorted(ids), ensure_ascii=False, indent=2), encoding="utf-8")
-
-def clean(text):
-    return re.sub(r"\s+", " ", (text or "")).strip()
+    SEEN_FILE.write_text(
+        json.dumps(sorted(ids), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 def parse_price(text):
-    m = re.search(r"(\d+(?:[.,]\d{1,2})?)\s*€", text or "")
+    m = PRICE_RE.search(text or "")
     if not m:
-        m = re.search(r"€\s*(\d+(?:[.,]\d{1,2})?)", text or "")
-    return (m.group(1).replace(",", ".") + " €") if m else "Не указана"
+        return "Не указана"
+    value = m.group(1) or m.group(2)
+    return value.replace(",", ".") + " €"
 
-def listing_id(url):
-    m = ID_RE.search(url)
-    return m.group(1) if m else None
+def fetch_reader(url):
+    # Jina Reader fetches the public page server-side, avoiding Osta.ee's
+    # 403 response to GitHub-hosted runners.
+    reader_url = "https://r.jina.ai/" + url
+    r = requests.get(reader_url, headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.text
 
-def extract_price(card):
-    for node in card.select("[class*=price], [class*=Price], meta[itemprop=price]"):
-        value = node.get("content") or node.get_text(" ", strip=True)
-        price = parse_price(value)
-        if price != "Не указана":
-            return price
-    return parse_price(card.get_text(" ", strip=True))
-
-def extract_image(card, base_url):
-    img = card.select_one("img")
-    if img:
-        src = img.get("src") or img.get("data-src")
-        if src:
-            return urljoin(base_url, src)
-    meta = card.select_one('meta[property="og:image"]')
-    return urljoin(base_url, meta["content"]) if meta and meta.get("content") else None
-
-def parse_page(html, seller, page_url):
-    soup = BeautifulSoup(html, "html.parser")
+def parse_reader(markdown, seller):
+    lines = markdown.splitlines()
     result = {}
-    for a in soup.select("a[href]"):
-        href = urljoin(page_url, a.get("href", ""))
-        aid = listing_id(href)
-        text = clean(a.get_text(" ", strip=True))
-        if not aid or aid in result or KEYWORD not in text.lower():
+
+    for i, line in enumerate(lines):
+        match = LINK_RE.search(line)
+        if not match:
             continue
-        result[aid] = {
-            "id": aid,
-            "title": text or "Osta.ee embleem",
+
+        title = re.sub(r"\s+", " ", match.group(1)).strip()
+        url = match.group(2)
+        item_id = match.group(3)
+
+        if KEYWORD not in title.lower():
+            # Only titles containing "embleem" are relevant.
+            continue
+
+        block = "\n".join(lines[i:i + 8])
+        price = parse_price(block)
+
+        image = None
+        for candidate in lines[i:i + 8]:
+            img_match = re.search(r"!\[[^\]]*\]\((https?://[^)]+)\)", candidate)
+            if img_match:
+                image = img_match.group(1)
+                break
+
+        result[item_id] = {
+            "id": item_id,
+            "title": title,
             "seller": seller,
-            "price": extract_price(a),
-            "url": href,
-            "image": extract_image(a, page_url),
+            "price": price,
+            "url": url,
+            "image": image,
         }
+
     return result
 
 def fetch_seller(seller, url):
-    r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
-    r.raise_for_status()
-    return parse_page(r.text, seller, r.url)
+    markdown = fetch_reader(url)
+    items = parse_reader(markdown, seller)
+
+    if not items:
+        # A successful but empty page is suspicious. Do not silently interpret
+        # a parser change as "there are no auctions".
+        lowered = markdown.lower()
+        if "osta.ee" not in lowered:
+            raise RuntimeError("Reader returned unexpected content")
+        if KEYWORD not in lowered:
+            return {}
+    return items
 
 def esc(text):
-    return str(text).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;")
+    return (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
 
 def send_telegram(token, chat_id, item):
     caption = (
         "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
-        + "<b>" + esc(item["title"]) + "</b>\n"
-        + "👤 Продавец: " + esc(item["seller"]) + "\n"
-        + "💶 Цена: " + esc(item["price"]) + "\n"
-        + '🔗 <a href="' + item["url"] + '">Открыть объявление</a>'
+        f"<b>{esc(item['title'])}</b>\n"
+        f"👤 Продавец: {esc(item['seller'])}\n"
+        f"💶 Цена: {esc(item['price'])}\n"
+        f'🔗 <a href="{item["url"]}">Открыть объявление</a>'
     )
+
     if item.get("image"):
         r = requests.post(
             f"https://api.telegram.org/bot{token}/sendPhoto",
-            data={"chat_id": chat_id, "photo": item["image"], "caption": caption, "parse_mode": "HTML"},
+            data={
+                "chat_id": chat_id,
+                "photo": item["image"],
+                "caption": caption,
+                "parse_mode": "HTML",
+            },
             timeout=TIMEOUT,
         )
         if r.ok:
             return
+
     r = requests.post(
         f"https://api.telegram.org/bot{token}/sendMessage",
-        data={"chat_id": chat_id, "text": caption, "parse_mode": "HTML"},
+        data={
+            "chat_id": chat_id,
+            "text": caption,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": False,
+        },
         timeout=TIMEOUT,
     )
     r.raise_for_status()
@@ -115,33 +155,52 @@ def send_telegram(token, chat_id, item):
 def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+
     if not token or not chat_id:
         sys.exit("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
+
     seen = load_seen()
     all_items = {}
     failures = []
+
     for seller, url in SELLERS.items():
         try:
             items = fetch_seller(seller, url)
             all_items.update(items)
-            print(f"{seller}: {len(items)}")
+            print(f"{seller}: {len(items)} matching listings")
         except Exception as exc:
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
+
+    # Never treat a total failure as an empty result.
     if not all_items:
         if failures:
-            raise RuntimeError("Osta.ee check failed: " + "; ".join(failures))
+            raise RuntimeError(
+                "All Osta.ee checks failed: " + "; ".join(failures)
+            )
         save_seen(seen)
+        print("No matching listings found.")
         return
-    new_items = [item for item_id, item in all_items.items() if item_id not in seen]
+
+    new_items = [
+        item for item_id, item in all_items.items()
+        if item_id not in seen
+    ]
+
     for item in new_items:
         send_telegram(token, chat_id, item)
         seen.add(item["id"])
+
     seen.update(all_items.keys())
     save_seen(seen)
+
     if failures:
-        print("Some sellers failed:", "; ".join(failures))
-    print(f"Found {len(all_items)}, new {len(new_items)}")
+        print("Some seller pages failed: " + "; ".join(failures))
+
+    print(
+        f"Found {len(all_items)} matching listings; "
+        f"new: {len(new_items)}"
+    )
 
 if __name__ == "__main__":
     main()
