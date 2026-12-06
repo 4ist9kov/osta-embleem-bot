@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
             sellers = load_sellers()
             for item in items:
                 item["image"] = None
-                item["image_proxy"] = "/api/image?id=" + item.get("id", "")
+                item["image_proxy"] = "/api/image?id=" + item.get("id", "") + "&v=" + str(int(time.time()))
 
             # Current sale type is important for the filters.
             for item in items:
@@ -158,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", image["content_type"])
-                self.send_header("Cache-Control", "private, max-age=3600")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(image["bytes"])))
                 self.end_headers()
                 self.wfile.write(image["bytes"])
