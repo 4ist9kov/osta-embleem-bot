@@ -193,7 +193,6 @@ def fetch_reader(url):
 
 def fetch_image_urls(url, title=""):
     try:
-        # Use Jina's browser engine and structured JSON image output.
         response = requests.post(
             "https://r.jina.ai/",
             headers={
@@ -209,39 +208,41 @@ def fetch_image_urls(url, title=""):
             json={"url": url},
             timeout=TIMEOUT,
         )
+
+        print("Jina image request:", response.status_code, url)
+
         response.raise_for_status()
         payload = response.json()
         data = payload.get("data", payload)
 
+        if isinstance(data, dict):
+            print(
+                "Jina response fields:",
+                url,
+                sorted(str(key) for key in data.keys()),
+            )
+
+        images = data.get("images", []) if isinstance(data, dict) else []
         candidates = []
 
-        def collect_images(value):
+        def collect(value):
             if isinstance(value, str):
-                if value.startswith("http://") or value.startswith("https://"):
+                if value.startswith(("http://", "https://")):
                     candidates.append(value)
-                return
-
-            if isinstance(value, list):
+            elif isinstance(value, list):
                 for nested in value:
-                    collect_images(nested)
-                return
-
-            if isinstance(value, dict):
-                # Jina image objects commonly expose a URL/src field.
+                    collect(nested)
+            elif isinstance(value, dict):
                 for key in ("url", "src", "link", "image_url", "original_url"):
                     nested = value.get(key)
                     if isinstance(nested, str):
-                        collect_images(nested)
-
-                for key in ("images", "image", "content"):
+                        collect(nested)
+                for key in ("images", "image"):
                     nested = value.get(key)
                     if isinstance(nested, (dict, list, str)):
-                        collect_images(nested)
+                        collect(nested)
 
-        if isinstance(data, dict):
-            collect_images(data.get("images", []))
-        else:
-            collect_images(data)
+        collect(images)
 
         blocked = (
             "logo", "favicon", "avatar", "facebook", "twitter",
@@ -257,22 +258,16 @@ def fetch_image_urls(url, title=""):
                 continue
             unique.append(image_url)
 
-        if unique:
-            print(
-                "Jina images:",
-                url,
-                "count=",
-                len(unique),
-                "first=",
-                unique[0],
-            )
-            return unique
-
-        print("Jina returned no images:", url)
-        return []
+        print(
+            "Jina images found:",
+            url,
+            len(unique),
+            unique[:3],
+        )
+        return unique
 
     except Exception as exc:
-        print("Jina image extraction failed:", url, exc)
+        print("Jina image extraction failed:", type(exc).__name__, exc)
         return []
 
 
