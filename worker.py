@@ -14,6 +14,7 @@ from bot import (
     save_seen,
     send_new_item,
     telegram_api,
+    process_reminders,
 )
 from web_server import start_web_server
 
@@ -149,6 +150,7 @@ def main():
 
         if now - last_check >= POLL_SECONDS:
             check_sellers(token, chat_id)
+            process_reminders(token, chat_id)
             last_check = now
 
         sellers = load_sellers()
