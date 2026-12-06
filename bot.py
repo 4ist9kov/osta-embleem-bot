@@ -568,7 +568,7 @@ def answer_callback(token, callback_id):
         pass
 
 
-def process_updates(token, chat_id, items, sellers):
+def process_updates(token, chat_id, items, sellers, poll_timeout=1):
     offset = load_offset()
     state = load_state()
     response = telegram_api(
@@ -576,7 +576,7 @@ def process_updates(token, chat_id, items, sellers):
         "getUpdates",
         {
             "offset": offset + 1,
-            "timeout": 1,
+            "timeout": poll_timeout,
             "allowed_updates": json.dumps(["message", "callback_query"]),
         },
     )
