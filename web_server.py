@@ -124,12 +124,16 @@ class Handler(BaseHTTPRequestHandler):
 
             items = list(load_items().values())
             sellers = load_sellers()
-            for item in items:
-                item["image"] = None
-                item["image_proxy"] = "/api/image?id=" + item.get("id", "") + "&v=" + str(int(time.time()))
 
-            # Current sale type is important for the filters.
+            # Resolve the current main image and sale type for each listing.
+            # The Mini App receives the real image URL directly, avoiding a
+            # second download/proxy step that was causing blank placeholders.
             for item in items:
+                try:
+                    enrich_item_image(item)
+                except Exception:
+                    item["image"] = None
+
                 try:
                     enrich_item_sale_type(item)
                 except Exception:
