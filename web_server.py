@@ -14,6 +14,9 @@ from bot import (
     save_sellers,
     seller_url,
     save_items,
+    load_reminders,
+    add_reminder,
+    remove_reminder,
     download_image,
 )
 
@@ -129,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             # Sale type is cached per listing. Re-check only listings that
             # have no cached classification.
             for item in items:
-                if not item.get("sale_type"):
+                if not item.get("sale_type") or not item.get("ends_at"):
                     try:
                         enrich_item_sale_type(item)
                         changed = True
@@ -150,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
                 "items": items,
                 "sellers": sorted(sellers.keys(), key=str.lower),
                 "updated_at": int(time.time()),
+                "reminders": sorted(load_reminders().keys()),
             })
             return
 
@@ -193,6 +197,32 @@ class Handler(BaseHTTPRequestHandler):
         sellers = load_sellers()
 
         try:
+            if parsed.path == "/api/reminder":
+                item_id = str(payload.get("item_id", "")).strip()
+                enabled = bool(payload.get("enabled", True))
+                item = load_items().get(item_id)
+                if not item:
+                    self.send_json({"error": "Лот не найден"}, 404)
+                    return
+
+                if enabled:
+                    ok, error = add_reminder(
+                        item_id,
+                        item.get("ends_at"),
+                    )
+                    if not ok:
+                        self.send_json({"error": error}, 400)
+                        return
+                else:
+                    remove_reminder(item_id)
+
+                self.send_json({
+                    "ok": True,
+                    "enabled": enabled,
+                    "reminders": sorted(load_reminders().keys()),
+                })
+                return
+
             if parsed.path == "/api/sellers/add":
                 seller = normalize_seller(payload.get("seller"))
                 sellers[seller] = seller_url(seller)
