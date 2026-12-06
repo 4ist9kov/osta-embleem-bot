@@ -598,6 +598,17 @@ def send_remove_prompt(token, chat_id, sellers):
 
 
 def fetch_main_image(url, title=""):
+    # First ask Jina for the image list belonging to THIS listing page.
+    # This avoids using images extracted from the seller/search listing page.
+    try:
+        image_urls = fetch_image_urls(url, title=title)
+        if image_urls:
+            print("Jina main image:", url, image_urls[0])
+            return image_urls[0]
+    except Exception as exc:
+        print("Jina per-item image lookup failed:", url, exc)
+
+    # Fallback: inspect the actual Osta HTML for og:image / JSON-LD.
     try:
         response = requests.get(
             url,
@@ -643,9 +654,9 @@ def fetch_main_image(url, title=""):
                     elif isinstance(image, list):
                         found.extend(x for x in image if isinstance(x, str))
                     elif isinstance(image, dict):
-                        url_value = image.get("url")
-                        if isinstance(url_value, str):
-                            found.append(url_value)
+                        image_url = image.get("url")
+                        if isinstance(image_url, str):
+                            found.append(image_url)
                     for nested in value.values():
                         found.extend(collect(nested))
                 elif isinstance(value, list):
@@ -659,6 +670,7 @@ def fetch_main_image(url, title=""):
             "logo", "favicon", "avatar", "facebook", "twitter",
             "youtube", "banner", "sprite",
         )
+
         seen = set()
         for image_url in candidates:
             image_url = urljoin(response.url, image_url)
@@ -666,27 +678,11 @@ def fetch_main_image(url, title=""):
                 continue
             seen.add(image_url)
             if not any(x in image_url.lower() for x in blocked):
-                print("Main image from item page:", url, image_url)
+                print("OG/JSON-LD main image:", url, image_url)
                 return image_url
 
-        # Fallback only when direct HTML is unavailable.
-        reader = fetch_reader(url)
-        pairs = re.findall(
-            r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
-            reader,
-        )
-        title_low = (title or "").lower()
-
-        for alt, image_url in pairs:
-            if title_low and title_low in alt.lower():
-                return image_url.rstrip(".,)")
-
-        for _, image_url in pairs:
-            if not any(x in image_url.lower() for x in blocked):
-                return image_url.rstrip(".,)")
-
     except Exception as exc:
-        print("Main image extraction failed:", url, exc)
+        print("Direct Osta image lookup failed:", url, exc)
 
     return None
 
