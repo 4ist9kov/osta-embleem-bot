@@ -61,7 +61,16 @@ def check_sellers(token, chat_id):
             print(f"{seller}: ERROR {exc}")
 
     cached_items = load_items()
+
     if all_items:
+        # Keep already known metadata when a seller-page refresh temporarily
+        # omits it. This prevents losing a good photo or sale classification.
+        for item_id, item in all_items.items():
+            previous = cached_items.get(item_id, {})
+            if not item.get("image") and previous.get("image"):
+                item["image"] = previous["image"]
+            if not item.get("sale_type") and previous.get("sale_type"):
+                item["sale_type"] = previous["sale_type"]
         save_items(all_items)
     elif cached_items:
         all_items = cached_items
