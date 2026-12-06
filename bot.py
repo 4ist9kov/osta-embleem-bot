@@ -365,6 +365,65 @@ def esc(text):
     )
 
 
+def clear_screen(token, chat_id):
+    state = load_state()
+    old_message_id = state.get("screen_message_id")
+    old_chat_id = state.get("screen_chat_id", chat_id)
+    if old_message_id:
+        try:
+            telegram_api(
+                token,
+                "deleteMessage",
+                {
+                    "chat_id": old_chat_id,
+                    "message_id": old_message_id,
+                },
+            )
+        except Exception as exc:
+            print("Screen delete failed:", exc)
+    state["screen_message_id"] = None
+    state["screen_chat_id"] = chat_id
+    save_state(state)
+
+
+def remember_screen(message_id, chat_id):
+    state = load_state()
+    state["screen_message_id"] = message_id
+    state["screen_chat_id"] = chat_id
+    save_state(state)
+
+
+def send_screen_text(token, chat_id, text, keyboard=None):
+    clear_screen(token, chat_id)
+    data = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+    }
+    if keyboard is not None:
+        data["reply_markup"] = json.dumps(keyboard, ensure_ascii=False)
+    result = telegram_api(token, "sendMessage", data)
+    message_id = result["result"]["message_id"]
+    remember_screen(message_id, chat_id)
+    return message_id
+
+
+def send_screen_photo(token, chat_id, photo, caption, keyboard=None):
+    clear_screen(token, chat_id)
+    data = {
+        "chat_id": chat_id,
+        "photo": photo,
+        "caption": caption,
+        "parse_mode": "HTML",
+    }
+    if keyboard is not None:
+        data["reply_markup"] = json.dumps(keyboard, ensure_ascii=False)
+    result = telegram_api(token, "sendPhoto", data)
+    message_id = result["result"]["message_id"]
+    remember_screen(message_id, chat_id)
+    return message_id
+
+
 def telegram_api(token, method, data=None):
     response = requests.post(
         f"https://api.telegram.org/bot{token}/{method}",
@@ -399,16 +458,7 @@ def send_main_menu(token, chat_id):
         "Здесь можно смотреть эмблемы и управлять продавцами.\n\n"
         "Добавить нового продавца можно прямо здесь — просто напиши его имя."
     )
-    telegram_api(
-        token,
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "reply_markup": json.dumps(main_keyboard(), ensure_ascii=False),
-        },
-    )
+    send_screen_text(token, chat_id, text, main_keyboard())
 
 
 def send_sellers(token, chat_id, sellers):
@@ -427,16 +477,7 @@ def send_sellers(token, chat_id, sellers):
             [{"text": "🏠 Меню", "callback_data": "menu"}],
         ]
     }
-    telegram_api(
-        token,
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "reply_markup": json.dumps(keyboard, ensure_ascii=False),
-        },
-    )
+    send_screen_text(token, chat_id, text, keyboard)
 
 
 def send_add_prompt(token, chat_id):
@@ -447,23 +488,12 @@ def send_add_prompt(token, chat_id):
         "<code>newuser123</code>\n\n"
         "Можно также прислать ссылку на его страницу продавца."
     )
-    telegram_api(
-        token,
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "parse_mode": "HTML",
-            "reply_markup": json.dumps(
-                {
-                    "inline_keyboard": [[
-                        {"text": "❌ Отмена", "callback_data": "menu"}
-                    ]]
-                },
-                ensure_ascii=False,
-            ),
-        },
-    )
+    keyboard = {
+        "inline_keyboard": [[
+            {"text": "❌ Отмена", "callback_data": "menu"}
+        ]]
+    }
+    send_screen_text(token, chat_id, text, keyboard)
 
 
 def send_remove_prompt(token, chat_id, sellers):
@@ -473,21 +503,12 @@ def send_remove_prompt(token, chat_id, sellers):
             {"text": f"❌ {name}", "callback_data": f"del:{name}"}
         ])
     rows.append([{"text": "🏠 Меню", "callback_data": "menu"}])
-
-    telegram_api(
+    send_screen_text(
         token,
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": "➖ <b>Выбери продавца, которого убрать:</b>",
-            "parse_mode": "HTML",
-            "reply_markup": json.dumps(
-                {"inline_keyboard": rows},
-                ensure_ascii=False,
-            ),
-        },
+        chat_id,
+        "➖ <b>Выбери продавца, которого убрать:</b>",
+        {"inline_keyboard": rows},
     )
-
 
 
 def enrich_item_image(item):
@@ -520,6 +541,7 @@ def enrich_item_image(item):
 def send_item_card(token, chat_id, item, index, total):
     item = enrich_item_image(item)
     item = enrich_item_sale_type(item)
+
     caption = (
         f"🏷 <b>{esc(item['title'])}</b>\n"
         f"👤 Продавец: <b>{esc(item['seller'])}</b>\n"
@@ -528,11 +550,13 @@ def send_item_card(token, chat_id, item, index, total):
         f"📦 Лот: <code>{esc(item['id'])}</code>\n\n"
         f"Карточка {index + 1} из {total}"
     )
+
     keyboard = {"inline_keyboard": []}
     if item.get("url"):
-        keyboard["inline_keyboard"].append([{
-            "text": "🔗 Открыть на Osta.ee", "url": item["url"]
-        }])
+        keyboard["inline_keyboard"].append([
+            {"text": "🔗 Открыть на Osta.ee", "url": item["url"]}
+        ])
+
     nav = []
     if index > 0:
         nav.append({"text": "⬅️ Предыдущая", "callback_data": f"item:{index - 1}"})
@@ -540,59 +564,53 @@ def send_item_card(token, chat_id, item, index, total):
         nav.append({"text": "Следующая ➡️", "callback_data": f"item:{index + 1}"})
     if nav:
         keyboard["inline_keyboard"].append(nav)
+
     keyboard["inline_keyboard"].append([
         {"text": "📋 К списку", "callback_data": "list:0"},
         {"text": "🏠 Меню", "callback_data": "menu"},
     ])
-    markup = json.dumps(keyboard, ensure_ascii=False)
+
     if item.get("image"):
         try:
-            resp = requests.post(
-                f"https://api.telegram.org/bot{token}/sendPhoto",
-                data={"chat_id": chat_id, "photo": item["image"], "caption": caption, "parse_mode": "HTML", "reply_markup": markup},
-                timeout=TIMEOUT,
-            )
-            if resp.ok:
-                return
-            print("sendPhoto failed:", resp.text)
+            send_screen_photo(token, chat_id, item["image"], caption, keyboard)
+            return
         except Exception as exc:
-            print("sendPhoto exception:", exc)
-    telegram_api(token, "sendMessage", {
-        "chat_id": chat_id,
-        "text": caption + "\n\n📷 Фото недоступно прямо сейчас.",
-        "parse_mode": "HTML",
-        "reply_markup": markup,
-    })
+            print("sendPhoto failed:", exc)
+
+    send_screen_text(
+        token,
+        chat_id,
+        caption + "\n\n📷 Фото недоступно прямо сейчас.",
+        keyboard,
+    )
+
 
 def send_full_list(token, chat_id, items, page=0):
     if not items:
-        telegram_api(token, "sendMessage", {"chat_id": chat_id, "text": "🔎 Сейчас подходящих объявлений не найдено."})
+        send_screen_text(
+            token,
+            chat_id,
+            "🔎 Сейчас подходящих объявлений не найдено.",
+            {"inline_keyboard": [[
+                {"text": "🔄 Обновить", "callback_data": "refresh"},
+                {"text": "🏠 Меню", "callback_data": "menu"},
+            ]]},
+        )
         return
-    ordered = sorted(items.values(), key=lambda x: (x.get("seller", "").lower(), x.get("title", "").lower()))
-    per_page = 5
-    total_pages = (len(ordered) + per_page - 1) // per_page
-    page = max(0, min(page, total_pages - 1))
-    start_i = page * per_page
-    page_items = ordered[start_i:start_i + per_page]
-    nav = []
-    if page > 0:
-        nav.append({"text": "⬅️ Назад", "callback_data": f"page:{page - 1}"})
-    if page + 1 < total_pages:
-        nav.append({"text": "Вперёд ➡️", "callback_data": f"page:{page + 1}"})
-    keyboard = {"inline_keyboard": []}
-    if nav:
-        keyboard["inline_keyboard"].append(nav)
-    keyboard["inline_keyboard"].append([{
-        "text": "🔄 Обновить", "callback_data": "refresh"
-    }, {"text": "🏠 Меню", "callback_data": "menu"}])
-    telegram_api(token, "sendMessage", {
-        "chat_id": chat_id,
-        "text": f"📋 <b>Эмблемы: {len(ordered)}</b>\nСтраница {page + 1} из {total_pages}",
-        "parse_mode": "HTML",
-        "reply_markup": json.dumps(keyboard, ensure_ascii=False),
-    })
-    for offset, item in enumerate(page_items):
-        send_item_card(token, chat_id, item, start_i + offset, len(ordered))
+
+    ordered = sorted(
+        items.values(),
+        key=lambda x: (
+            x.get("seller", "").lower(),
+            x.get("title", "").lower(),
+        ),
+    )
+    total = len(ordered)
+
+    # Show one listing at a time: the chat always contains one bot screen.
+    index = max(0, min(page, total - 1))
+    send_item_card(token, chat_id, ordered[index], index, total)
+
 
 def answer_callback(token, callback_id):
     try:
@@ -757,11 +775,6 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
                     )
             elif data == "refresh":
                 send_full_list(token, chat_id, items, 0)
-            elif data.startswith("page:"):
-                try:
-                    send_full_list(token, chat_id, items, int(data.split(":", 1)[1]))
-                except (ValueError, IndexError):
-                    pass
             elif data.startswith("page:"):
                 try:
                     send_full_list(token, chat_id, items, int(data.split(":", 1)[1]))
