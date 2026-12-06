@@ -5,8 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY *.py . 
-COPY *.json . 2>/dev/null || true
-COPY update_offset.txt . 2>/dev/null || true
+COPY bot.py worker.py .
+COPY seen.json items.json sellers.json user_state.json update_offset.txt .
 
 CMD ["python", "worker.py"]
