@@ -78,9 +78,21 @@ def check_sellers(token, chat_id):
 
     for item in new_items:
         try:
-            send_new_item(token, chat_id, item)
-            seen.add(item["id"])
-            print("New item processed:", item["id"], item["title"])
+            sent = send_new_item(token, chat_id, item)
+            sale_type = item.get("sale_type")
+
+            # Remember classified listings. Unknown types stay unseen and
+            # will be retried on the next monitoring cycle.
+            if sale_type in {"Без аукциона", "Аукцион"}:
+                seen.add(item["id"])
+
+            print(
+                "New item processed:",
+                item["id"],
+                item["title"],
+                "notification=" + str(bool(sent)),
+                "type=" + str(sale_type),
+            )
         except Exception as exc:
             print("Telegram send error:", exc)
 
