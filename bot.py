@@ -460,7 +460,36 @@ def send_remove_prompt(token, chat_id, sellers):
     )
 
 
+
+def enrich_item_image(item):
+    if item.get("image"):
+        return item
+
+    try:
+        markdown = fetch_reader(item["url"])
+        candidates = re.findall(
+            r"!\[[^\]]*\]\((https?://[^)]+)\)",
+            markdown,
+        )
+        if candidates:
+            item["image"] = candidates[0]
+            return item
+
+        candidates = re.findall(
+            r"https?://[^\s)<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s)<>]*)?",
+            markdown,
+            re.I,
+        )
+        if candidates:
+            item["image"] = candidates[0]
+    except Exception as exc:
+        print("Image fetch failed:", item.get("id"), exc)
+
+    return item
+
+
 def send_item_card(token, chat_id, item, index, total):
+    item = enrich_item_image(item)
     caption = (
         f"🏷 <b>{esc(item['title'])}</b>\n"
         f"👤 Продавец: <b>{esc(item['seller'])}</b>\n"
@@ -759,6 +788,7 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
 
 
 def send_new_item(token, chat_id, item):
+    item = enrich_item_image(item)
     caption = (
         "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
         f"🏷 <b>{esc(item['title'])}</b>\n"
