@@ -11,6 +11,7 @@ from bot import (
     save_items,
     save_seen,
     send_new_item,
+    enrich_item_sale_type,
 )
 
 POLL_SECONDS = 60
@@ -49,7 +50,11 @@ def check_sellers(token, chat_id):
 
     for item in new_items:
         try:
-            send_new_item(token, chat_id, item)
+            item = enrich_item_sale_type(item)
+            if item.get("sale_type") == "Без аукциона":
+                send_new_item(token, chat_id, item)
+            else:
+                print("No notification for", item["id"], item.get("sale_type"))
             seen.add(item["id"])
             print("New item sent:", item["id"], item["title"])
         except Exception as exc:
