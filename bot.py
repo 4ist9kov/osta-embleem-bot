@@ -506,9 +506,16 @@ def telegram_api(token, method, data=None):
     return payload
 
 
+WEB_APP_URL = os.environ.get(
+    "WEB_APP_URL",
+    "https://osta-embleem-monitor-4ist9kov.fly.dev/",
+)
+
+
 def main_keyboard():
     return {
         "inline_keyboard": [
+            [{"text": "🚀 Открыть каталог", "web_app": {"url": WEB_APP_URL}}],
             [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
             [{"text": "🔎 Поиск по всему Osta.ee", "callback_data": "site_search"}],
             [
