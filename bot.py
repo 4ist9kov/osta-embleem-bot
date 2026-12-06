@@ -1109,68 +1109,47 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
 
 
 def send_new_item(token, chat_id, item):
-    item = enrich_item_image(item)
     item = enrich_item_sale_type(item)
 
-    if item.get("sale_type") != "Без аукциона":
-        print("Skipping notification:", item.get("id"), item.get("sale_type"))
+    sale_type = item.get("sale_type", "Не удалось определить")
+    if sale_type != "Без аукциона":
+        print(
+            "No text notification:",
+            item.get("id"),
+            item.get("title"),
+            sale_type,
+        )
         return False
 
-    caption = (
-        "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
-        f"🏷 <b>{esc(item['title'])}</b>\n"
-        f"👤 Продавец: <b>{esc(item['seller'])}</b>\n"
-        f"💶 Цена: <b>{esc(item['price'])}</b>\n"
-        f"🔨 Тип: <b>{esc(item.get('sale_type', 'Не удалось определить'))}</b>\n"
+    text = (
+        "🔔 <b>Новая эмблема!</b>\n\n"
+        f"👤 <b>Продавец:</b> {esc(item.get('seller', 'Osta.ee'))}\n"
+        f"🏷 <b>Название:</b> {esc(item.get('title', 'Без названия'))}\n"
+        f"💶 <b>Цена:</b> {esc(item.get('price', 'Не указана'))}\n"
+        f"💰 <b>Продажа:</b> Без аукциона\n"
+        f"📦 <b>Лот:</b> <code>{esc(item.get('id', ''))}</code>\n\n"
         f'🔗 <a href="{item["url"]}">Открыть объявление</a>'
     )
 
     keyboard = {
         "inline_keyboard": [
             [{"text": "🔗 Открыть на Osta.ee", "url": item["url"]}],
-            [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
-            [{"text": "🏠 Меню", "callback_data": "menu"}],
+            [{"text": "🚀 Открыть каталог", "web_app": {"url": WEB_APP_URL}}],
         ]
     }
-    markup = json.dumps(keyboard, ensure_ascii=False)
 
-    image = download_image(item)
-    if image:
-        try:
-            response = requests.post(
-                f"https://api.telegram.org/bot{token}/sendPhoto",
-                data={
-                    "chat_id": chat_id,
-                    "caption": caption,
-                    "parse_mode": "HTML",
-                    "reply_markup": markup,
-                },
-                files={
-                    "photo": (
-                        image["filename"],
-                        BytesIO(image["bytes"]),
-                        image["content_type"],
-                    )
-                },
-                timeout=TIMEOUT,
-            )
-            if response.ok and response.json().get("ok"):
-                return True
-            print("Notification image upload failed:", response.text)
-        except Exception as exc:
-            print("Notification image upload exception:", exc)
-
-    telegram_api(
+    result = telegram_api(
         token,
         "sendMessage",
         {
             "chat_id": chat_id,
-            "text": caption + f"\n\n{item['url']}",
+            "text": text,
             "parse_mode": "HTML",
-            "link_preview_options": json.dumps({"is_disabled": False}, ensure_ascii=False),
-            "reply_markup": markup,
+            "disable_web_page_preview": "true",
+            "reply_markup": json.dumps(keyboard, ensure_ascii=False),
         },
     )
+    return bool(result.get("ok"))
 
 
 def main():
