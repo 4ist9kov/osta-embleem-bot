@@ -190,6 +190,56 @@ def fetch_reader(url):
     return response.text
 
 
+
+def fetch_image_urls(url):
+    try:
+        response = requests.get(
+            "https://r.jina.ai/" + url,
+            headers={
+                **HEADERS,
+                "Accept": "application/json",
+                "X-With-Images-Summary": "true",
+                "X-Retain-Images": "all",
+            },
+            timeout=TIMEOUT,
+        )
+        response.raise_for_status()
+        payload = response.json()
+
+        candidates = []
+
+        data = payload.get("data", payload)
+        images = data.get("images") if isinstance(data, dict) else None
+
+        def collect(value):
+            if isinstance(value, str):
+                if value.startswith("http://") or value.startswith("https://"):
+                    candidates.append(value)
+            elif isinstance(value, list):
+                for item in value:
+                    collect(item)
+            elif isinstance(value, dict):
+                for item in value.values():
+                    collect(item)
+
+        collect(images)
+
+        # Fallback: inspect returned content too.
+        if isinstance(data, dict):
+            collect(data.get("content", ""))
+
+        unique = []
+        for image_url in candidates:
+            image_url = image_url.rstrip(".,)")
+            if image_url not in unique:
+                unique.append(image_url)
+
+        return unique
+    except Exception as exc:
+        print("Jina image summary failed:", exc)
+        return []
+
+
 def parse_reader(markdown, seller):
     lines = markdown.splitlines()
     result = {}
@@ -517,32 +567,46 @@ def enrich_item_image(item):
         return item
 
     try:
+        candidates = fetch_image_urls(item["url"])
+
+        # Filter out obvious site UI assets and prefer larger-looking item photos.
+        filtered = [
+            url for url in candidates
+            if not any(
+                marker in url.lower()
+                for marker in [
+                    "logo", "icon", "avatar", "favicon",
+                    "facebook", "twitter", "youtube",
+                    "id-card", "mobile-id", "smart-id",
+                ]
+            )
+        ]
+
+        if filtered:
+            item["image"] = filtered[0]
+            return item
+
+        # Fallback to the normal Reader markdown.
         markdown = fetch_reader(item["url"])
 
-        candidates = []
-
-        # Markdown images.
-        candidates.extend(re.findall(
+        candidates = re.findall(
             r"!\[[^\]]*\]\((https?://[^)\s]+)",
             markdown,
-        ))
-
-        # Plain image URLs in the Reader output.
-        candidates.extend(re.findall(
-            r"https?://[^\s<>\"]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s<>\"]*)?",
+        )
+        candidates += re.findall(
+            r"https?://[^\s<>\"']+\.(?:jpg|jpeg|png|webp)(?:\?[^\s<>\"']*)?",
             markdown,
             re.I,
-        ))
+        )
 
-        # Prefer likely large/original image URLs.
-        unique = []
-        for url in candidates:
-            url = url.rstrip(".,)")
-            if url not in unique:
-                unique.append(url)
-
-        if unique:
-            item["image"] = unique[0]
+        for image_url in candidates:
+            image_url = image_url.rstrip(".,)")
+            if not any(
+                marker in image_url.lower()
+                for marker in ["logo", "icon", "avatar", "favicon"]
+            ):
+                item["image"] = image_url
+                return item
 
     except Exception as exc:
         print("Image lookup failed:", item.get("id"), exc)
