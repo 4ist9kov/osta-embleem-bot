@@ -672,7 +672,7 @@ def fetch_main_image(url, title=""):
         # Fallback only when direct HTML is unavailable.
         reader = fetch_reader(url)
         pairs = re.findall(
-            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
+            r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
             reader,
         )
         title_low = (title or "").lower()
