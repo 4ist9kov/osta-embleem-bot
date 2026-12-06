@@ -132,7 +132,8 @@ class Handler(BaseHTTPRequestHandler):
             # Sale type is cached per listing. Re-check only listings that
             # have no cached classification.
             for item in items:
-                if not item.get("sale_type") or not item.get("ends_at"):
+                if (not item.get("sale_type") or
+                    (item.get("sale_type") == "Аукцион" and not item.get("ends_at"))):
                     try:
                         enrich_item_sale_type(item)
                         changed = True
