@@ -1,4 +1,5 @@
-app = "osta-embleem-bot"
+app = "osta-embleem-monitor-4ist9kov"
+primary_region = "fra"
 
 [build]
 
