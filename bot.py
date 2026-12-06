@@ -193,59 +193,55 @@ def fetch_reader(url):
 
 def fetch_image_urls(url, title=""):
     try:
-        # Ask Jina for its structured image summary first.
-        response = requests.get(
-            "https://r.jina.ai/" + url,
+        # Use Jina's browser engine and structured JSON image output.
+        response = requests.post(
+            "https://r.jina.ai/",
             headers={
                 **HEADERS,
                 "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Engine": "browser",
                 "X-Retain-Images": "all",
-                "X-With-Generated-Alt": "true",
                 "X-With-Images-Summary": "true",
+                "X-With-Generated-Alt": "true",
                 "X-No-Cache": "true",
             },
+            json={"url": url},
             timeout=TIMEOUT,
         )
         response.raise_for_status()
+        payload = response.json()
+        data = payload.get("data", payload)
 
         candidates = []
 
-        try:
-            payload = response.json()
-            data = payload.get("data", payload)
+        def collect_images(value):
+            if isinstance(value, str):
+                if value.startswith("http://") or value.startswith("https://"):
+                    candidates.append(value)
+                return
 
-            def collect(value):
-                found = []
-                if isinstance(value, str):
-                    if value.startswith("http://") or value.startswith("https://"):
-                        found.append(value)
-                elif isinstance(value, list):
-                    for nested in value:
-                        found.extend(collect(nested))
-                elif isinstance(value, dict):
-                    for key, nested in value.items():
-                        key_low = str(key).lower()
-                        if key_low in {"images", "image", "url", "src", "original", "original_url"}:
-                            found.extend(collect(nested))
-                        elif isinstance(nested, (dict, list)):
-                            found.extend(collect(nested))
-                return found
+            if isinstance(value, list):
+                for nested in value:
+                    collect_images(nested)
+                return
 
-            candidates.extend(collect(data.get("images") if isinstance(data, dict) else data))
-            if isinstance(data, dict):
-                candidates.extend(collect(data.get("content", "")))
-        except ValueError:
-            pass
+            if isinstance(value, dict):
+                # Jina image objects commonly expose a URL/src field.
+                for key in ("url", "src", "link", "image_url", "original_url"):
+                    nested = value.get(key)
+                    if isinstance(nested, str):
+                        collect_images(nested)
 
-        # Fallback to the Markdown representation.
-        markdown = response.text
-        candidates.extend(
-            image_url
-            for _, image_url in re.findall(
-                r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
-                markdown,
-            )
-        )
+                for key in ("images", "image", "content"):
+                    nested = value.get(key)
+                    if isinstance(nested, (dict, list, str)):
+                        collect_images(nested)
+
+        if isinstance(data, dict):
+            collect_images(data.get("images", []))
+        else:
+            collect_images(data)
 
         blocked = (
             "logo", "favicon", "avatar", "facebook", "twitter",
@@ -262,9 +258,19 @@ def fetch_image_urls(url, title=""):
             unique.append(image_url)
 
         if unique:
-            print("Jina images:", url, "count=", len(unique), "first=", unique[0])
+            print(
+                "Jina images:",
+                url,
+                "count=",
+                len(unique),
+                "first=",
+                unique[0],
+            )
+            return unique
 
-        return unique
+        print("Jina returned no images:", url)
+        return []
+
     except Exception as exc:
         print("Jina image extraction failed:", url, exc)
         return []
