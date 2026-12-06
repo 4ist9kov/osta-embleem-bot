@@ -133,6 +133,12 @@ class Handler(BaseHTTPRequestHandler):
                     enrich_item_image(item)
                 except Exception:
                     item["image"] = None
+                item["image_proxy"] = (
+                    "/api/image?id="
+                    + item.get("id", "")
+                    + "&v="
+                    + str(int(time.time()))
+                )
 
                 try:
                     enrich_item_sale_type(item)
