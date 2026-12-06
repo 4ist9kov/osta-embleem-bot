@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7fb">
+  <title>Osta Embleem</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">🇪🇪 OSTA.EE</div>
+        <h1>Embleem</h1>
+      </div>
+      <button id="refreshBtn" class="icon-btn">↻</button>
+    </header>
+    <main>
+      <section class="search-wrap"><div class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Поиск эмблемы..." autocomplete="off"><button id="clearSearch" class="clear hidden">×</button></div></section>
+      <section class="chips">
+        <button class="chip active" data-filter="all">Все</button>
+        <button class="chip" data-filter="fixed">💰 Без аукциона</button>
+        <button class="chip" data-filter="auction">🔨 Аукционы</button>
+        <button class="chip" data-filter="seller">👤 Продавцы</button>
+      </section>
+      <section id="sellerPanel" class="panel hidden">
+        <div class="panel-head"><div><div class="section-title">Отслеживаемые продавцы</div><div class="muted">Управляй списком прямо здесь</div></div><button id="addSellerBtn" class="small-btn">＋ Добавить</button></div>
+        <div id="sellerList" class="seller-list"></div>
+      </section>
+      <section id="stats" class="stats"></section>
+      <section id="catalog" class="grid"></section>
+      <section id="empty" class="empty hidden"><div class="empty-icon">🔎</div><h2>Ничего не найдено</h2><p>Попробуй изменить поиск или фильтр.</p></section>
+    </main>
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-nav="catalog"><span>▦</span><small>Каталог</small></button>
+      <button class="nav-item" data-nav="fixed"><span>💰</span><small>Без аукциона</small></button>
+      <button class="nav-item" data-nav="sellers"><span>👤</span><small>Продавцы</small></button>
+    </nav>
+  </div>
+  <div id="detail" class="sheet hidden"><div class="sheet-backdrop" id="detailBackdrop"></div><div class="sheet-card"><div class="sheet-handle"></div><button id="closeDetail" class="sheet-close">×</button><div id="detailContent"></div></div></div>
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
