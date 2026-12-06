@@ -124,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
 
             items = list(load_items().values())
             sellers = load_sellers()
+            for item in items:
+                item["image_proxy"] = "/api/image?id=" + item.get("id", "")
 
             # Current sale type is important for the filters.
             for item in items:
@@ -140,9 +142,6 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/image":
-            if not self.auth():
-                return
-
             item_id = parse_qs(parsed.query).get("id", [""])[0]
             item = load_items().get(item_id)
             if not item:
