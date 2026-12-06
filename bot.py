@@ -1,13 +1,11 @@
 import json
 import os
 import re
-import sys
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import quote, urljoin
+from urllib.parse import quote
 
 import requests
-from bs4 import BeautifulSoup
 
 DEFAULT_SELLERS = {
     "erika2904": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=erika2904",
@@ -82,7 +80,6 @@ SELLERS_FILE = Path("sellers.json")
 UPDATE_FILE = Path("update_offset.txt")
 STATE_FILE = Path("user_state.json")
 TIMEOUT = 40
-ID_RE = re.compile(r"(\d{6,})")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://(?:www\.)?osta\.ee/[^)]+?-?(\d{6,})\.html[^)]*)\)")
 PRICE_RE = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d+(?:[.,]\d{1,2})?)", re.I)
 
@@ -189,88 +186,6 @@ def fetch_reader(url):
     response.raise_for_status()
     return response.text
 
-
-
-def fetch_image_urls(url, title=""):
-    try:
-        # Use the same plain Reader GET that already works for Osta listing
-        # pages. Do not request structured JSON or browser mode.
-        response = requests.get(
-            "https://r.jina.ai/" + url,
-            headers={
-                **HEADERS,
-                "X-Retain-Images": "all",
-                "X-With-Generated-Alt": "true",
-            },
-            timeout=TIMEOUT,
-        )
-        print("Jina image request:", response.status_code, url)
-        response.raise_for_status()
-
-        markdown = response.text
-        pairs = re.findall(
-            r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
-            markdown,
-        )
-
-        title_words = [
-            word
-            for word in re.findall(
-                r"[a-zA-Z0-9À-ž]+",
-                (title or "").lower(),
-            )
-            if len(word) >= 3
-        ]
-
-        blocked = (
-            "logo", "favicon", "avatar", "facebook", "twitter",
-            "youtube", "banner", "sprite",
-        )
-
-        scored = []
-        seen = set()
-
-        for alt, image_url in pairs:
-            image_url = urljoin(url, image_url).rstrip(".,)")
-            if image_url in seen:
-                continue
-            seen.add(image_url)
-
-            low_url = image_url.lower()
-            low_alt = alt.lower()
-
-            if any(marker in low_url or marker in low_alt for marker in blocked):
-                continue
-
-            score = 0
-
-            if title and title.lower() in low_alt:
-                score += 100
-
-            score += sum(
-                10 for word in title_words
-                if word in low_alt
-            )
-
-            # Earlier content is more likely to contain the main listing photo.
-            score += max(0, 20 - len(scored))
-
-            scored.append((score, image_url))
-
-        scored.sort(key=lambda pair: pair[0], reverse=True)
-        urls = [image_url for _, image_url in scored]
-
-        print("Jina images found:", url, len(urls), urls[:3])
-        return urls
-
-    except Exception as exc:
-        print(
-            "Jina image extraction failed:",
-            url,
-            type(exc).__name__,
-            exc,
-        )
-        return []
 
 
 def parse_reader(markdown, seller):
@@ -631,112 +546,6 @@ def send_remove_prompt(token, chat_id, sellers):
     )
 
 
-def fetch_main_image(url, title=""):
-    # First ask Jina for the image list belonging to THIS listing page.
-    # This avoids using images extracted from the seller/search listing page.
-    try:
-        image_urls = fetch_image_urls(url, title=title)
-        if image_urls:
-            print("Jina main image:", url, image_urls[0])
-            return image_urls[0]
-    except Exception as exc:
-        print("Jina per-item image lookup failed:", url, exc)
-
-    # Fallback: inspect the actual Osta HTML for og:image / JSON-LD.
-    try:
-        response = requests.get(
-            url,
-            headers={
-                **HEADERS,
-                "Accept": "text/html,application/xhtml+xml",
-            },
-            timeout=TIMEOUT,
-            allow_redirects=True,
-        )
-        response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
-        candidates = []
-
-        for meta in soup.find_all("meta"):
-            prop = (
-                meta.get("property")
-                or meta.get("name")
-                or meta.get("itemprop")
-                or ""
-            ).lower()
-            content = (meta.get("content") or "").strip()
-            if content and prop in {
-                "og:image",
-                "twitter:image",
-                "twitter:image:src",
-                "image",
-            }:
-                candidates.append(content)
-
-        for script in soup.find_all("script", type="application/ld+json"):
-            try:
-                payload = json.loads(script.string or script.get_text() or "")
-            except Exception:
-                continue
-
-            def collect(value):
-                found = []
-                if isinstance(value, dict):
-                    image = value.get("image")
-                    if isinstance(image, str):
-                        found.append(image)
-                    elif isinstance(image, list):
-                        found.extend(x for x in image if isinstance(x, str))
-                    elif isinstance(image, dict):
-                        image_url = image.get("url")
-                        if isinstance(image_url, str):
-                            found.append(image_url)
-                    for nested in value.values():
-                        found.extend(collect(nested))
-                elif isinstance(value, list):
-                    for nested in value:
-                        found.extend(collect(nested))
-                return found
-
-            candidates.extend(collect(payload))
-
-        blocked = (
-            "logo", "favicon", "avatar", "facebook", "twitter",
-            "youtube", "banner", "sprite",
-        )
-
-        seen = set()
-        for image_url in candidates:
-            image_url = urljoin(response.url, image_url)
-            if image_url in seen:
-                continue
-            seen.add(image_url)
-            if not any(x in image_url.lower() for x in blocked):
-                print("OG/JSON-LD main image:", url, image_url)
-                return image_url
-
-    except Exception as exc:
-        print("Direct Osta image lookup failed:", url, exc)
-
-    return None
-
-
-def enrich_item_image(item):
-    try:
-        item["image"] = fetch_main_image(
-            item["url"],
-            title=item.get("title", ""),
-        )
-        if item["image"]:
-            print("Selected main image:", item.get("id"), item["image"])
-        else:
-            print("No main image found:", item.get("id"))
-    except Exception as exc:
-        print("Image lookup failed:", item.get("id"), exc)
-        item["image"] = None
-    return item
-
-
 def download_image(item):
     image_url = item.get("image")
     if not image_url:
@@ -778,7 +587,8 @@ def download_image(item):
 
 
 def send_item_card(token, chat_id, item, index, total):
-    item = enrich_item_sale_type(item)
+    if not item.get("sale_type"):
+        item = enrich_item_sale_type(item)
 
     caption = (
         f"🏷 <b>{esc(item['title'])}</b>\n"
