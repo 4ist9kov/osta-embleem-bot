@@ -156,8 +156,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             try:
-                item["image"] = None
-                enrich_item_image(item)
+                # Use the exact image URL stored from the seller listing.
+                if not item.get("image"):
+                    enrich_item_image(item)
                 image = download_image(item)
                 if not image:
                     self.send_error(404)
