@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -13,6 +14,11 @@ DEFAULT_SELLERS = {
     "Roobik": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Roobik",
     "Teadjamees": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Teadjamees",
     "Moment7": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Moment7",
+    "Vanakraami kokkuost": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Vanakraami%20kokkuost",
+    "nsfrancis": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=nsfrancis",
+    "RaulKuld": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=RaulKuld",
+    "muefasa": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=muefasa",
+    "aivarmägi": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=aivarmägi",
 }
 
 KEYWORD = "embleem"
@@ -360,14 +366,47 @@ def detect_sale_type(markdown):
     return "Не удалось определить"
 
 
+def parse_end_time(markdown):
+    patterns = [
+        r"(?:Lõppkuupäev|Lõpu aeg|Lõpuaeg|Lõppeb|Lõpp)\s*[:|]\s*(?:\w+\s+)?(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?",
+        r"(?:End time|End date)\s*[:|]\s*(?:\w+\s+)?(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?",
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, markdown or "", re.I)
+        if not match:
+            continue
+
+        day, month, year, hour, minute, second = match.groups()
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            dt = datetime(
+                int(year),
+                int(month),
+                int(day),
+                int(hour),
+                int(minute),
+                int(second or 0),
+                tzinfo=ZoneInfo("Europe/Tallinn"),
+            )
+            return int(dt.timestamp())
+        except Exception:
+            return None
+
+    return None
+
+
 def enrich_item_sale_type(item):
     try:
         markdown = fetch_reader(item["url"])
         item["sale_type"] = detect_sale_type(markdown)
+        item["ends_at"] = parse_end_time(markdown)
         item["sale_type_version"] = SALE_TYPE_VERSION
     except Exception as exc:
-        print("Sale type fetch failed:", item.get("id"), exc)
+        print("Listing detail fetch failed:", item.get("id"), exc)
         item["sale_type"] = "Не удалось определить"
+        item["ends_at"] = None
         item["sale_type_version"] = SALE_TYPE_VERSION
     return item
 
@@ -777,6 +816,93 @@ def add_seller_and_sync(sellers, username):
         return 0, str(exc)
 
 
+def load_reminders():
+    state = load_state()
+    reminders = state.get("reminders", {})
+    return reminders if isinstance(reminders, dict) else {}
+
+
+def save_reminders(reminders):
+    state = load_state()
+    state["reminders"] = reminders
+    save_state(state)
+
+
+def add_reminder(item_id, ends_at):
+    if not ends_at:
+        return False, "У этого лота не найдено время окончания."
+
+    now = int(time.time())
+    remind_at = int(ends_at) - 30 * 60
+
+    if remind_at <= now:
+        return False, "До конца лота меньше 30 минут."
+
+    reminders = load_reminders()
+    reminders[str(item_id)] = {
+        "item_id": str(item_id),
+        "ends_at": int(ends_at),
+        "remind_at": remind_at,
+        "sent": False,
+    }
+    save_reminders(reminders)
+    return True, None
+
+
+def remove_reminder(item_id):
+    reminders = load_reminders()
+    reminders.pop(str(item_id), None)
+    save_reminders(reminders)
+
+
+def process_reminders(token, chat_id):
+    reminders = load_reminders()
+    if not reminders:
+        return
+
+    now = int(time.time())
+    changed = False
+
+    items = load_items()
+
+    for item_id, reminder in list(reminders.items()):
+        if reminder.get("sent"):
+            continue
+
+        if now < int(reminder.get("remind_at", 0)):
+            continue
+
+        item = items.get(item_id)
+        if not item:
+            reminder["sent"] = True
+            changed = True
+            continue
+
+        title = item.get("title", "Эмблема")
+        url = item.get("url", "")
+
+        telegram_api(
+            token,
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": (
+                    "⏰ <b>Напоминание!</b>\n\n"
+                    f"🏷 <b>{esc(title)}</b>\n"
+                    "🔨 До конца лота осталось около 30 минут.\n\n"
+                    f'<a href="{url}">Открыть лот на Osta.ee</a>'
+                ),
+                "parse_mode": "HTML",
+            },
+        )
+
+        reminder["sent"] = True
+        changed = True
+
+    if changed:
+        save_reminders(reminders)
+
+
 def process_updates(token, chat_id, items, sellers, poll_timeout=1):
     offset = load_offset()
     state = load_state()
@@ -1086,6 +1212,7 @@ def main():
     seen.update(all_items.keys())
     save_seen(seen)
 
+    process_reminders(token, chat_id)
     process_updates(token, chat_id, all_items, sellers)
 
     if failures:
