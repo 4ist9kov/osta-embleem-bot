@@ -288,31 +288,33 @@ def parse_reader(markdown, seller):
         if any(term in lower_title for term in EXCLUDED_TERMS):
             continue
 
-        start = match.start()
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[start:end]
-
+        # The price/details belong to the current listing block.
+        block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        block = markdown[match.start():block_end]
         price = parse_price(block)
 
-        # Keep the image inside THIS listing block only.
-        image = None
+        # On the seller listing page, the main image is rendered BEFORE the
+        # title link. Therefore the image for this listing is in the region
+        # after the previous title and immediately before this title.
+        image_start = matches[index - 1].end() if index > 0 else 0
+        image_region = markdown[image_start:match.start()]
 
-        # Osta's actual CDN URLs are the most reliable identifiers.
         image_matches = re.findall(
             r"https?://img-osta\.ee/[^\s)\\]+",
-            block,
+            image_region,
             re.I,
         )
 
+        image = None
         if image_matches:
-            image = image_matches[0].rstrip(".,")
+            image = image_matches[-1].rstrip(".,")
         else:
-            image_match = re.search(
+            markdown_images = re.findall(
                 r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
-                block,
+                image_region,
             )
-            if image_match:
-                image = image_match.group(1).rstrip(".,)")
+            if markdown_images:
+                image = markdown_images[-1].rstrip(".,)")
 
         result[item_id] = {
             "id": item_id,
@@ -355,40 +357,41 @@ def parse_search_results(markdown):
         if any(term in lower for term in EXCLUDED_TERMS):
             continue
 
-        start = match.start()
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[start:end]
+        block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        block = markdown[match.start():block_end]
+        price = parse_price(block)
 
-        image = None
+        image_start = matches[index - 1].end() if index > 0 else 0
+        image_region = markdown[image_start:match.start()]
+
         image_matches = re.findall(
             r"https?://img-osta\.ee/[^\s)\\]+",
-            block,
+            image_region,
             re.I,
         )
 
+        image = None
         if image_matches:
-            image = image_matches[0].rstrip(".,")
+            image = image_matches[-1].rstrip(".,")
         else:
-            image_match = re.search(
+            markdown_images = re.findall(
                 r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
-                block,
+                image_region,
             )
-            if image_match:
-                image = image_match.group(1).rstrip(".,)")
+            if markdown_images:
+                image = markdown_images[-1].rstrip(".,)")
 
         result[item_id] = {
             "id": item_id,
             "title": title,
             "seller": extract_seller_from_block(block) or "Osta.ee",
-            "price": parse_price(block),
+            "price": price,
             "url": url,
             "image": image,
             "source": "site",
         }
 
     return result
-
-
 def extract_seller_from_block(block):
     match = re.search(
         r"(?:Müüja|Seller|Продавец)\s*[:|]\s*([A-Za-z0-9_.-]+)",
