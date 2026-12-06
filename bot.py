@@ -274,14 +274,10 @@ def fetch_image_urls(url, title=""):
 
 
 def parse_reader(markdown, seller):
-    lines = markdown.splitlines()
+    matches = list(LINK_RE.finditer(markdown))
     result = {}
 
-    for i, line in enumerate(lines):
-        match = LINK_RE.search(line)
-        if not match:
-            continue
-
+    for index, match in enumerate(matches):
         title = re.sub(r"\s+", " ", match.group(1)).strip()
         url = match.group(2)
         item_id = match.group(3)
@@ -292,18 +288,31 @@ def parse_reader(markdown, seller):
         if any(term in lower_title for term in EXCLUDED_TERMS):
             continue
 
-        block = "\n".join(lines[i:i + 8])
+        start = match.start()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        block = markdown[start:end]
+
         price = parse_price(block)
 
+        # Keep the image inside THIS listing block only.
         image = None
-        for candidate in lines[i:i + 8]:
+
+        # Osta's actual CDN URLs are the most reliable identifiers.
+        image_matches = re.findall(
+            r"https?://img-osta\.ee/[^\s)\\]+",
+            block,
+            re.I,
+        )
+
+        if image_matches:
+            image = image_matches[0].rstrip(".,")
+        else:
             image_match = re.search(
-                r"!\[[^\]]*\]\((https?://[^)]+)\)",
-                candidate,
+                r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
+                block,
             )
             if image_match:
-                image = image_match.group(1)
-                break
+                image = image_match.group(1).rstrip(".,)")
 
         result[item_id] = {
             "id": item_id,
@@ -315,7 +324,6 @@ def parse_reader(markdown, seller):
         }
 
     return result
-
 
 
 def search_site(term):
@@ -331,19 +339,15 @@ def search_site(term):
 
 
 def parse_search_results(markdown):
-    lines = markdown.splitlines()
+    matches = list(LINK_RE.finditer(markdown))
     result = {}
-    for i, line in enumerate(lines):
-        match = LINK_RE.search(line)
-        if not match:
-            continue
+
+    for index, match in enumerate(matches):
         title = re.sub(r"\s+", " ", match.group(1)).strip()
         url = match.group(2)
         item_id = match.group(3)
         lower = title.lower()
 
-        # We are interested in Estonian military insignia rather than every
-        # generic emblem on Osta.ee.
         has_embleem = "embleem" in lower
         has_military = any(word in lower for word in MILITARY_KEYWORDS)
         if not (has_embleem and has_military):
@@ -351,16 +355,26 @@ def parse_search_results(markdown):
         if any(term in lower for term in EXCLUDED_TERMS):
             continue
 
-        block = "\n".join(lines[i:i + 8])
+        start = match.start()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        block = markdown[start:end]
+
         image = None
-        for candidate in lines[i:i + 8]:
+        image_matches = re.findall(
+            r"https?://img-osta\.ee/[^\s)\\]+",
+            block,
+            re.I,
+        )
+
+        if image_matches:
+            image = image_matches[0].rstrip(".,")
+        else:
             image_match = re.search(
-                r"!\[[^\]]*\]\((https?://[^)]+)\)",
-                candidate,
+                r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
+                block,
             )
             if image_match:
-                image = image_match.group(1)
-                break
+                image = image_match.group(1).rstrip(".,)")
 
         result[item_id] = {
             "id": item_id,
@@ -371,6 +385,7 @@ def parse_search_results(markdown):
             "image": image,
             "source": "site",
         }
+
     return result
 
 
