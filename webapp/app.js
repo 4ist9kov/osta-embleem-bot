@@ -35,8 +35,8 @@ function render(){
     const card=document.createElement("article");
     card.className="card";
 
-    const image = item.image
-      ? '<img loading="lazy" src="' + escapeHtml(item.image) + '" alt="' + escapeHtml(item.title) + '">'
+    const image = item.image_proxy
+      ? '<img loading="lazy" src="' + escapeHtml(item.image_proxy) + '" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
       : '<div class="placeholder">🇪🇪</div>';
 
     const typeLabel =
@@ -75,8 +75,8 @@ function renderSellers(){
 }
 function openDetail(item){
   const d=$("detail"),c=$("detailContent");
-  const image=item.image
-  ? '<img class="detail-img" src="'+item.image+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
+  const image=item.image_proxy
+  ? '<img class="detail-img" src="'+item.image_proxy+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
   : '<div class="detail-placeholder">🇪🇪</div>';
   c.innerHTML=image+
     '<div class="detail-title">'+escapeHtml(item.title)+'</div>'+
