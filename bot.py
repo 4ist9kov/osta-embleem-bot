@@ -193,56 +193,77 @@ def fetch_reader(url):
 
 def fetch_image_urls(url, title=""):
     try:
-        response = requests.post(
-            "https://r.jina.ai/",
+        # Free Jina Reader GET. Do not send X-Engine=browser here because
+        # that variant requires authentication; the default Reader engine
+        # already uses browser rendering.
+        response = requests.get(
+            "https://r.jina.ai/" + url,
             headers={
                 **HEADERS,
                 "Accept": "application/json",
-                "Content-Type": "application/json",
-                "X-Engine": "browser",
                 "X-Retain-Images": "all",
                 "X-With-Images-Summary": "true",
                 "X-With-Generated-Alt": "true",
                 "X-No-Cache": "true",
             },
-            json={"url": url},
             timeout=TIMEOUT,
         )
 
         print("Jina image request:", response.status_code, url)
-
         response.raise_for_status()
-        payload = response.json()
-        data = payload.get("data", payload)
 
-        if isinstance(data, dict):
-            print(
-                "Jina response fields:",
-                url,
-                sorted(str(key) for key in data.keys()),
-            )
-
-        images = data.get("images", []) if isinstance(data, dict) else []
         candidates = []
 
-        def collect(value):
-            if isinstance(value, str):
-                if value.startswith(("http://", "https://")):
-                    candidates.append(value)
-            elif isinstance(value, list):
-                for nested in value:
-                    collect(nested)
-            elif isinstance(value, dict):
-                for key in ("url", "src", "link", "image_url", "original_url"):
-                    nested = value.get(key)
-                    if isinstance(nested, str):
-                        collect(nested)
-                for key in ("images", "image"):
-                    nested = value.get(key)
-                    if isinstance(nested, (dict, list, str)):
-                        collect(nested)
+        try:
+            payload = response.json()
+            data = payload.get("data", payload)
 
-        collect(images)
+            def collect(value):
+                if isinstance(value, str):
+                    if value.startswith(("http://", "https://")):
+                        candidates.append(value)
+                    return
+
+                if isinstance(value, list):
+                    for nested in value:
+                        collect(nested)
+                    return
+
+                if isinstance(value, dict):
+                    for key in (
+                        "url",
+                        "src",
+                        "link",
+                        "image_url",
+                        "original_url",
+                    ):
+                        nested = value.get(key)
+                        if isinstance(nested, str):
+                            collect(nested)
+
+                    for key in ("images", "image"):
+                        nested = value.get(key)
+                        if isinstance(nested, (dict, list, str)):
+                            collect(nested)
+
+            if isinstance(data, dict):
+                collect(data.get("images", []))
+                if not candidates:
+                    collect(data.get("content", ""))
+            else:
+                collect(data)
+        except ValueError:
+            pass
+
+        # Fallback to Markdown image syntax.
+        markdown = response.text
+        candidates.extend(
+            image_url
+            for _, image_url in re.findall(
+                r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
+                markdown,
+            )
+        )
 
         blocked = (
             "logo", "favicon", "avatar", "facebook", "twitter",
@@ -267,7 +288,12 @@ def fetch_image_urls(url, title=""):
         return unique
 
     except Exception as exc:
-        print("Jina image extraction failed:", type(exc).__name__, exc)
+        print(
+            "Jina image extraction failed:",
+            url,
+            type(exc).__name__,
+            exc,
+        )
         return []
 
 
