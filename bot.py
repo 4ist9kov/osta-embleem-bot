@@ -365,20 +365,34 @@ def fetch_site_searches():
 
 def detect_sale_type(markdown):
     text = re.sub(r"\s+", " ", (markdown or "")).lower()
-    auction_signals = [
-        "enampakkumine", "enampakkumisel", "pakkumise samm",
-        "pakkumised", "hetke hind", "oksjon", "auction", "bidding",
-    ]
-    fixed_signals = [
-        "osta kohe", "fikseeritud hind", "kohe ostmiseks",
-        "osta nüüd", "buy now",
-    ]
-    auction_score = sum(1 for signal in auction_signals if signal in text)
-    fixed_score = sum(1 for signal in fixed_signals if signal in text)
-    if auction_score > 0 and auction_score >= fixed_score:
-        return "Аукцион"
-    if fixed_score > 0 and fixed_score > auction_score:
+
+    # Osta.ee's explicit "Osta kohe" means a fixed-price sale.
+    if "osta kohe" in text:
         return "Без аукциона"
+
+    auction_signals = [
+        "enampakkumine",
+        "enampakkumisel",
+        "pakkumise samm",
+        "pakkumised",
+        "hetke hind",
+        "oksjon",
+        "auction",
+        "bidding",
+    ]
+
+    if any(signal in text for signal in auction_signals):
+        return "Аукцион"
+
+    fixed_signals = [
+        "fikseeritud hind",
+        "kohe ostmiseks",
+        "osta nüüd",
+        "buy now",
+    ]
+    if any(signal in text for signal in fixed_signals):
+        return "Без аукциона"
+
     return "Не удалось определить"
 
 
@@ -747,16 +761,58 @@ def send_full_list(token, chat_id, items, page=0):
 
     ordered = sorted(
         items.values(),
-        key=lambda x: (
-            x.get("seller", "").lower(),
-            x.get("title", "").lower(),
-        ),
+        key=lambda x: (x.get("seller", "").lower(), x.get("title", "").lower()),
     )
-    total = len(ordered)
 
-    # Show one listing at a time: the chat always contains one bot screen.
-    index = max(0, min(page, total - 1))
-    send_item_card(token, chat_id, ordered[index], index, total)
+    per_page = 10
+    total_pages = (len(ordered) + per_page - 1) // per_page
+    page = max(0, min(page, total_pages - 1))
+    start_i = page * per_page
+    page_items = ordered[start_i:start_i + per_page]
+
+    lines = [
+        f"📋 <b>Эмблемы: {len(ordered)}</b>",
+        f"Страница {page + 1} из {total_pages}",
+        "",
+    ]
+    keyboard = {"inline_keyboard": []}
+
+    for offset, item in enumerate(page_items, start=1):
+        idx = start_i + offset - 1
+        sale_type = item.get("sale_type", "Не определено")
+        type_icon = "🔨" if sale_type == "Аукцион" else "💰" if sale_type == "Без аукциона" else "❔"
+        lines.append(
+            f"<b>{idx + 1}.</b> {esc(item.get('title', 'Без названия'))}
+"
+            f"   👤 {esc(item.get('seller', 'Osta.ee'))}  "
+            f"💶 {esc(item.get('price', 'Не указана'))}  {type_icon} {esc(sale_type)}"
+        )
+        keyboard["inline_keyboard"].append([
+            {
+                "text": f"📷 Открыть #{idx + 1}",
+                "callback_data": f"item:{idx}",
+            }
+        ])
+
+    nav = []
+    if page > 0:
+        nav.append({"text": "⬅️ Назад", "callback_data": f"listpage:{page - 1}"})
+    if page + 1 < total_pages:
+        nav.append({"text": "Вперёд ➡️", "callback_data": f"listpage:{page + 1}"})
+    if nav:
+        keyboard["inline_keyboard"].append(nav)
+
+    keyboard["inline_keyboard"].append([
+        {"text": "🔄 Обновить", "callback_data": "refresh"},
+        {"text": "🏠 Меню", "callback_data": "menu"},
+    ])
+
+    send_screen_text(
+        token,
+        chat_id,
+        "\n".join(lines),
+        keyboard,
+    )
 
 
 def answer_callback(token, callback_id):
@@ -922,12 +978,12 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
                     )
             elif data == "refresh":
                 send_full_list(token, chat_id, items, 0)
-            elif data.startswith("page:"):
+            elif data.startswith("listpage:"):
                 try:
                     send_full_list(token, chat_id, items, int(data.split(":", 1)[1]))
                 except (ValueError, IndexError):
                     pass
-            elif data == "menu":
+                        elif data == "menu":
                 send_main_menu(token, chat_id)
             elif data == "sellers":
                 send_sellers(token, chat_id, sellers)
