@@ -209,7 +209,7 @@ def fetch_image_urls(url, title=""):
         markdown = response.text
 
         pairs = re.findall(
-            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
+            r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
             markdown,
         )
 
