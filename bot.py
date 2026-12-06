@@ -17,6 +17,58 @@ DEFAULT_SELLERS = {
 }
 
 KEYWORD = "embleem"
+
+# Site-wide search terms for Estonian military insignia.
+SITE_SEARCH_TERMS = [
+    "embleem",
+    "kaitsevägi",
+    "kaitsevae",
+    "kaitseliit",
+    "kaitseliidu",
+    "eesti kaitsevägi",
+    "eesti kaitsevae",
+    "sõjavägi",
+    "sõjaväe",
+    "ohvitseri",
+    "ohvitser",
+    "õhuvägi",
+    "merevägi",
+    "jalavägi",
+    "pioneeripataljon",
+    "scoutspataljon",
+    "luurekeskus",
+    "suurtüki",
+    "sõdur",
+    "siil",
+    "ekv",
+]
+
+MILITARY_KEYWORDS = [
+    "kaitsevägi",
+    "kaitsevae",
+    "kaitseliit",
+    "kaitseliidu",
+    "eesti kaitsevägi",
+    "eesti kaitsevae",
+    "sõjavägi",
+    "sõjaväe",
+    "ohvitseri",
+    "ohvitser",
+    "õhuvägi",
+    "õhuväe",
+    "merevägi",
+    "mereväe",
+    "jalavägi",
+    "jalaväe",
+    "pioneeripataljon",
+    "scoutspataljon",
+    "luurekeskus",
+    "suurtüki",
+    "sõdur",
+    "ekv",
+    "kaitse",
+]
+
 SEEN_FILE = Path("seen.json")
 ITEMS_FILE = Path("items.json")
 SELLERS_FILE = Path("sellers.json")
@@ -171,6 +223,82 @@ def parse_reader(markdown, seller):
 
     return result
 
+
+
+def search_site(term):
+    # Osta.ee has a public search page. The Reader proxy avoids the 403
+    # returned to GitHub-hosted runners by the site.
+    search_url = (
+        "https://www.osta.ee/?fuseaction=search.search"
+        "&q%5Bsearch%5D=" + quote(term, safe="")
+    )
+    markdown = fetch_reader(search_url)
+    return parse_search_results(markdown)
+
+
+def parse_search_results(markdown):
+    lines = markdown.splitlines()
+    result = {}
+    for i, line in enumerate(lines):
+        match = LINK_RE.search(line)
+        if not match:
+            continue
+        title = re.sub(r"\s+", " ", match.group(1)).strip()
+        url = match.group(2)
+        item_id = match.group(3)
+        lower = title.lower()
+
+        # We are interested in Estonian military insignia rather than every
+        # generic emblem on Osta.ee.
+        has_embleem = "embleem" in lower
+        has_military = any(word in lower for word in MILITARY_KEYWORDS)
+        if not (has_embleem and has_military):
+            continue
+
+        block = "\n".join(lines[i:i + 8])
+        image = None
+        for candidate in lines[i:i + 8]:
+            image_match = re.search(
+                r"!\[[^\]]*\]\((https?://[^)]+)\)",
+                candidate,
+            )
+            if image_match:
+                image = image_match.group(1)
+                break
+
+        result[item_id] = {
+            "id": item_id,
+            "title": title,
+            "seller": extract_seller_from_block(block) or "Osta.ee",
+            "price": parse_price(block),
+            "url": url,
+            "image": image,
+            "source": "site",
+        }
+    return result
+
+
+def extract_seller_from_block(block):
+    match = re.search(
+        r"(?:Müüja|Seller|Продавец)\s*[:|]\s*([A-Za-z0-9_.-]+)",
+        block,
+        re.I,
+    )
+    return match.group(1) if match else None
+
+
+def fetch_site_searches():
+    result = {}
+    failures = []
+    for term in SITE_SEARCH_TERMS:
+        try:
+            items = search_site(term)
+            result.update(items)
+            print(f"site:{term}: {len(items)}")
+        except Exception as exc:
+            failures.append(f"{term}: {exc}")
+            print(f"site:{term}: ERROR {exc}")
+    return result, failures
 
 def fetch_seller(seller, url):
     markdown = fetch_reader(url)
@@ -628,6 +756,10 @@ def main():
         except Exception as exc:
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
+
+    site_items, site_failures = fetch_site_searches()
+    all_items.update(site_items)
+    failures.extend("site:" + item for item in site_failures)
 
     cached_items = load_items()
 
