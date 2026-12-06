@@ -596,44 +596,113 @@ def send_remove_prompt(token, chat_id, sellers):
     )
 
 
-def enrich_item_image(item):
-    if item.get("image"):
-        return item
-
+def fetch_main_image(url, title=""):
     try:
-        candidates = fetch_image_urls(
+        response = requests.get(
+            url,
+            headers={
+                **HEADERS,
+                "Accept": "text/html,application/xhtml+xml",
+            },
+            timeout=TIMEOUT,
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        candidates = []
+
+        for meta in soup.find_all("meta"):
+            prop = (
+                meta.get("property")
+                or meta.get("name")
+                or meta.get("itemprop")
+                or ""
+            ).lower()
+            content = (meta.get("content") or "").strip()
+            if content and prop in {
+                "og:image",
+                "twitter:image",
+                "twitter:image:src",
+                "image",
+            }:
+                candidates.append(content)
+
+        for script in soup.find_all("script", type="application/ld+json"):
+            try:
+                payload = json.loads(script.string or script.get_text() or "")
+            except Exception:
+                continue
+
+            def collect(value):
+                found = []
+                if isinstance(value, dict):
+                    image = value.get("image")
+                    if isinstance(image, str):
+                        found.append(image)
+                    elif isinstance(image, list):
+                        found.extend(x for x in image if isinstance(x, str))
+                    elif isinstance(image, dict):
+                        url_value = image.get("url")
+                        if isinstance(url_value, str):
+                            found.append(url_value)
+                    for nested in value.values():
+                        found.extend(collect(nested))
+                elif isinstance(value, list):
+                    for nested in value:
+                        found.extend(collect(nested))
+                return found
+
+            candidates.extend(collect(payload))
+
+        blocked = (
+            "logo", "favicon", "avatar", "facebook", "twitter",
+            "youtube", "banner", "sprite",
+        )
+        seen = set()
+        for image_url in candidates:
+            image_url = urljoin(response.url, image_url)
+            if image_url in seen:
+                continue
+            seen.add(image_url)
+            if not any(x in image_url.lower() for x in blocked):
+                print("Main image from item page:", url, image_url)
+                return image_url
+
+        # Fallback only when direct HTML is unavailable.
+        reader = fetch_reader(url)
+        pairs = re.findall(
+            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
+            reader,
+        )
+        title_low = (title or "").lower()
+
+        for alt, image_url in pairs:
+            if title_low and title_low in alt.lower():
+                return image_url.rstrip(".,)")
+
+        for _, image_url in pairs:
+            if not any(x in image_url.lower() for x in blocked):
+                return image_url.rstrip(".,)")
+
+    except Exception as exc:
+        print("Main image extraction failed:", url, exc)
+
+    return None
+
+
+def enrich_item_image(item):
+    try:
+        item["image"] = fetch_main_image(
             item["url"],
             title=item.get("title", ""),
         )
-        if candidates:
-            item["image"] = candidates[0]
-            print("Selected image:", item.get("id"), item["image"])
-            return item
-
-        markdown = fetch_reader(item["url"])
-        pairs = re.findall(
-            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
-            markdown,
-        )
-        title = item.get("title", "").lower()
-
-        for alt, image_url in pairs:
-            if title and title in alt.lower():
-                item["image"] = image_url.rstrip(".,)")
-                return item
-
-        for alt, image_url in pairs:
-            low = image_url.lower() + " " + alt.lower()
-            if not any(
-                marker in low
-                for marker in ["logo", "icon", "avatar", "favicon"]
-            ):
-                item["image"] = image_url.rstrip(".,)")
-                return item
-
+        if item["image"]:
+            print("Selected main image:", item.get("id"), item["image"])
+        else:
+            print("No main image found:", item.get("id"))
     except Exception as exc:
         print("Image lookup failed:", item.get("id"), exc)
-
+        item["image"] = None
     return item
 
 
