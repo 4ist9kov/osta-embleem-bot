@@ -22,7 +22,3 @@ primary_region = "fra"
 
 [[restart]]
   policy = "always"
-
-[mounts]
-  source = "osta_embleem_data"
-  destination = "/data"
