@@ -8,7 +8,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from bot import (
-    enrich_item_image,
     enrich_item_sale_type,
     load_items,
     load_sellers,
