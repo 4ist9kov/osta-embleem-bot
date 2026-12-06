@@ -88,6 +88,12 @@ UPDATE_FILE = Path("update_offset.txt")
 STATE_FILE = Path("user_state.json")
 TIMEOUT = 40
 SALE_TYPE_VERSION = 2
+JINA_MIN_INTERVAL = 4.0
+JINA_RETRIES = 3
+JINA_RETRY_BASE = 8.0
+READER_CACHE_SECONDS = 45
+_reader_last_request = 0.0
+_reader_cache = {}
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://(?:www\.)?osta\.ee/[^)\s]*?(\d{6,})(?:\.html)?[^)]*)\)", re.I)
 PRICE_RE = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d+(?:[.,]\d{1,2})?)", re.I)
 
@@ -189,44 +195,67 @@ def parse_price(text):
 
 
 def fetch_reader(url):
-    reader_url = "https://r.jina.ai/" + url
-    response = requests.get(reader_url, headers=HEADERS, timeout=TIMEOUT)
-    response.raise_for_status()
-    return response.text
+    global _reader_last_request
 
+    now = time.time()
+    cached = _reader_cache.get(url)
+    if cached and now - cached["time"] < READER_CACHE_SECONDS:
+        return cached["text"]
 
+    last_error = None
 
-def find_listing_links(markdown):
-    matches = list(LINK_RE.finditer(markdown))
+    for attempt in range(JINA_RETRIES):
+        wait_for = JINA_MIN_INTERVAL - (time.time() - _reader_last_request)
+        if wait_for > 0:
+            time.sleep(wait_for)
 
-    # Jina normally returns Markdown links, but on some seller pages it can
-    # emit bare URLs. Add those as a fallback without duplicating Markdown links.
-    seen_urls = {m.group(2) for m in matches}
+        try:
+            response = requests.get(
+                "https://r.jina.ai/" + url,
+                headers=HEADERS,
+                timeout=TIMEOUT,
+            )
+            _reader_last_request = time.time()
 
-    for bare in re.finditer(
-        r"https?://(?:www\\.)?osta\\.ee/[^\\s)<>]+?(\\d{6,})(?:\\.html)?",
-        markdown,
-        re.I,
-    ):
-        url = bare.group(0).rstrip(".,")
-        if url in seen_urls:
-            continue
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    delay = max(
+                        JINA_RETRY_BASE * (2 ** attempt),
+                        float(retry_after or 0),
+                    )
+                except ValueError:
+                    delay = JINA_RETRY_BASE * (2 ** attempt)
 
-        title = ""
-        line = markdown.rsplit("\n", 0)[0] if False else ""
-        matches.append((bare.start(), bare.end(), title, url, bare.group(1)))
-        seen_urls.add(url)
+                print(
+                    "Jina rate limit (429):",
+                    url,
+                    f"retrying in {delay:.1f}s",
+                )
+                time.sleep(delay)
+                continue
 
-    # Convert fallback tuples and normal regex matches into one common shape.
-    normalized = []
-    for item in matches:
-        if hasattr(item, "start"):
-            normalized.append(item)
-        else:
-            start, end, title, url, item_id = item
-            normalized.append((start, end, title, url, item_id))
-    normalized.sort(key=lambda x: x.start() if hasattr(x, "start") else x[0])
-    return normalized
+            response.raise_for_status()
+            text = response.text
+            _reader_cache[url] = {
+                "time": time.time(),
+                "text": text,
+            }
+            return text
+
+        except Exception as exc:
+            last_error = exc
+            if attempt + 1 < JINA_RETRIES:
+                delay = JINA_RETRY_BASE * (2 ** attempt)
+                print(
+                    "Jina request failed:",
+                    url,
+                    type(exc).__name__,
+                    f"retrying in {delay:.1f}s",
+                )
+                time.sleep(delay)
+
+    raise last_error or RuntimeError("Jina Reader request failed")
 
 
 def parse_reader(markdown, seller):
@@ -1163,7 +1192,8 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
 
 
 def send_new_item(token, chat_id, item):
-    item = enrich_item_sale_type(item)
+    if not item.get("sale_type"):
+        item = enrich_item_sale_type(item)
 
     sale_type = item.get("sale_type", "Не удалось определить")
     if sale_type != "Без аукциона":
