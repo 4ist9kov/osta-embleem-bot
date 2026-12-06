@@ -717,12 +717,19 @@ def send_item_card(token, chat_id, item, index, total):
         except Exception as exc:
             print("Telegram upload exception:", exc)
 
-    send_screen_text(
-        token,
-        chat_id,
-        caption + "\n\n📷 Фото недоступно прямо сейчас.",
-        keyboard,
-    )
+    # Telegram can fetch Osta.ee's own page preview (including og:image)
+    # even when the image URL itself is not exposed by the Reader.
+    clear_screen(token, chat_id)
+    preview_text = caption + f"\n\n{item['url']}"
+    data = {
+        "chat_id": chat_id,
+        "text": preview_text,
+        "parse_mode": "HTML",
+        "link_preview_options": json.dumps({"is_disabled": False}, ensure_ascii=False),
+        "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+    }
+    result = telegram_api(token, "sendMessage", data)
+    remember_screen(result["result"]["message_id"], chat_id)
 
 
 def send_full_list(token, chat_id, items, page=0):
@@ -1015,8 +1022,9 @@ def send_new_item(token, chat_id, item):
         "sendMessage",
         {
             "chat_id": chat_id,
-            "text": caption,
+            "text": caption + f"\n\n{item['url']}",
             "parse_mode": "HTML",
+            "link_preview_options": json.dumps({"is_disabled": False}, ensure_ascii=False),
             "reply_markup": markup,
         },
     )
