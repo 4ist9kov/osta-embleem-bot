@@ -1,0 +1,71 @@
+const tg=window.Telegram?.WebApp;
+if(tg){tg.ready();tg.expand();}
+const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false};
+const $=id=>document.getElementById(id);
+function initData(){return tg?.initData||"";}
+async function api(path,options={}){
+  const headers={...(options.headers||{}),"X-Telegram-Init-Data":initData()};
+  if(options.body&&!headers["Content-Type"])headers["Content-Type"]="application/json";
+  const res=await fetch(path,{...options,headers});
+  const data=await res.json();
+  if(!res.ok)throw new Error(data.error||"Ошибка сервера");
+  return data;
+}
+function toast(msg){const e=$("toast");e.textContent=msg;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),1800);}
+function saleBadge(type){return type==="Без аукциона"?"💰 Без аукциона":type==="Аукцион"?"🔨 Аукцион":"❔ Не определено";}
+function saleClass(type){return type==="Без аукциона"?"fixed":type==="Не удалось определить"?"unknown":"";}
+function filteredItems(){
+  let list=[...state.items],q=state.query.trim().toLowerCase();
+  if(q)list=list.filter(x=>[x.title,x.seller,x.price].join(" ").toLowerCase().includes(q));
+  if(state.filter==="fixed")list=list.filter(x=>x.sale_type==="Без аукциона");
+  if(state.filter==="auction")list=list.filter(x=>x.sale_type==="Аукцион");
+  return list;
+}
+function render(){
+  const list=filteredItems();
+  $("stats").textContent=list.length?(list.length+" объявлений · "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})):"";
+  $("empty").classList.toggle("hidden",list.length!==0);
+  const grid=$("catalog");grid.innerHTML="";
+  list.forEach(item=>{
+    const card=document.createElement("article");card.className="card";
+    const image=item.image?'<img loading="lazy" src="'+item.image+'" alt="">':'<div class="placeholder">🇪🇪</div>';
+    card.innerHTML='<div class="thumb">'+image+'<div class="badge '+saleClass(item.sale_type)+'">'+saleBadge(item.sale_type)+'</div></div><div class="card-body"><div class="card-title">'+escapeHtml(item.title)+'</div><div class="card-meta">'+escapeHtml(item.seller)+'</div><div class="price">'+escapeHtml(item.price)+'</div></div>';
+    card.onclick=()=>openDetail(item);grid.appendChild(card);
+  });
+}
+function renderSellers(){
+  $("sellerPanel").classList.toggle("hidden",!state.sellerMode);
+  if(!state.sellerMode)return;
+  const list=$("sellerList");list.innerHTML="";
+  state.sellers.forEach(s=>{
+    const pill=document.createElement("div");pill.className="seller-pill";
+    pill.innerHTML='<span>👤 '+escapeHtml(s)+'</span><button>×</button>';
+    pill.querySelector("button").onclick=async()=>{try{await api("/api/sellers/remove",{method:"POST",body:JSON.stringify({seller:s})});await load();toast("Продавец удалён")}catch(e){toast(e.message)}};
+    list.appendChild(pill);
+  });
+}
+function openDetail(item){
+  const d=$("detail"),c=$("detailContent");
+  const image=item.image?'<img class="detail-img" src="'+item.image+'" alt="">':'<div class="detail-placeholder">🇪🇪</div>';
+  c.innerHTML=image+
+    '<div class="detail-title">'+escapeHtml(item.title)+'</div>'+
+    '<div class="detail-price">'+escapeHtml(item.price)+'</div>'+
+    '<div class="detail-row"><span class="detail-label">Продавец</span><strong>'+escapeHtml(item.seller)+'</strong></div>'+
+    '<div class="detail-row"><span class="detail-label">Тип</span><strong>'+saleBadge(item.sale_type)+'</strong></div>'+
+    '<div class="detail-row"><span class="detail-label">Лот</span><strong>'+escapeHtml(item.id)+'</strong></div>'+
+    '<a class="open-btn" href="'+item.url+'" target="_blank">🔗 Открыть на Osta.ee</a>';
+  d.classList.remove("hidden");
+  if(tg?.BackButton){tg.BackButton.show();tg.BackButton.onClick(closeDetail);}
+  tg?.HapticFeedback?.impactOccurred?.("light");
+}
+function closeDetail(){$("detail").classList.add("hidden");tg?.BackButton?.hide();}
+async function load(){const data=await api("/api/catalog");state.items=data.items||[];state.sellers=data.sellers||[];render();renderSellers();}
+function escapeHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");}
+$("searchInput").addEventListener("input",e=>{state.query=e.target.value;$("clearSearch").classList.toggle("hidden",!state.query);render();});
+$("clearSearch").onclick=()=>{$("searchInput").value="";state.query="";$("clearSearch").classList.add("hidden");render();};
+$("refreshBtn").onclick=async()=>{try{await load();toast("Обновлено")}catch(e){toast(e.message)}};
+document.querySelectorAll(".chip").forEach(chip=>chip.onclick=()=>{document.querySelectorAll(".chip").forEach(x=>x.classList.remove("active"));chip.classList.add("active");state.filter=chip.dataset.filter;if(state.filter==="seller"){state.sellerMode=true;state.filter="all";renderSellers()}else{state.sellerMode=false;renderSellers();render()}});
+document.querySelectorAll(".nav-item").forEach(btn=>btn.onclick=()=>{document.querySelectorAll(".nav-item").forEach(x=>x.classList.remove("active"));btn.classList.add("active");const n=btn.dataset.nav;if(n==="catalog"){state.sellerMode=false;state.filter="all"}else if(n==="fixed"){state.sellerMode=false;state.filter="fixed"}else{state.sellerMode=true;state.filter="all"}renderSellers();render();window.scrollTo({top:0,behavior:"smooth"})});
+$("detailBackdrop").onclick=closeDetail;$("closeDetail").onclick=closeDetail;
+$("addSellerBtn").onclick=async()=>{const username=prompt("Username продавца Osta.ee:");if(!username)return;try{await api("/api/sellers/add",{method:"POST",body:JSON.stringify({seller:username})});await load();toast("Продавец добавлен")}catch(e){toast(e.message)}};
+(async()=>{try{await load()}catch(e){$("catalog").innerHTML="";$("empty").classList.remove("hidden");$("empty").querySelector("h2").textContent="Не удалось загрузить каталог";$("empty").querySelector("p").textContent=e.message}})();
