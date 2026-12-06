@@ -23,18 +23,45 @@ function filteredItems(){
 }
 function render(){
   const list=filteredItems();
-  $("stats").textContent=list.length?(list.length+" объявлений · "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})):"";
+  $("stats").textContent=list.length
+    ? (list.length+" объявлений · "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}))
+    : "";
   $("empty").classList.toggle("hidden",list.length!==0);
-  const grid=$("catalog");grid.innerHTML="";
+
+  const grid=$("catalog");
+  grid.innerHTML="";
+
   list.forEach(item=>{
-    const card=document.createElement("article");card.className="card";
-    const image=item.image
-  ? '<img loading="lazy" src="'+item.image+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
-  : '<div class="placeholder">🇪🇪</div>';
-    card.innerHTML='<div class="thumb">'+image+'<div class="badge '+saleClass(item.sale_type)+'">'+(item.sale_type==="Аукцион"?"🔨 Аукцион":item.sale_type==="Без аукциона"?"💰 Без аукциона":"❔ Не определено")+'</div>'</div><div class="card-body"><div class="card-title">'+escapeHtml(item.title)+'</div><div class="card-meta">'+escapeHtml(item.seller)+'</div><div class="price">'+(item.sale_type==="Аукцион"?"🔨 ":"💰 ")+escapeHtml(item.price)+'</div>'</div>';
-    card.onclick=()=>openDetail(item);grid.appendChild(card);
+    const card=document.createElement("article");
+    card.className="card";
+
+    const image = item.image
+      ? '<img loading="lazy" src="' + escapeHtml(item.image) + '" alt="' + escapeHtml(item.title) + '">'
+      : '<div class="placeholder">🇪🇪</div>';
+
+    const typeLabel =
+      item.sale_type==="Аукцион" ? "🔨 Аукцион" :
+      item.sale_type==="Без аукциона" ? "💰 Без аукциона" :
+      "❔ Не определено";
+
+    const priceIcon = item.sale_type==="Аукцион" ? "🔨 " : "💰 ";
+
+    card.innerHTML =
+      '<div class="thumb">' +
+        image +
+        '<div class="badge ' + saleClass(item.sale_type) + '">' + typeLabel + '</div>' +
+      '</div>' +
+      '<div class="card-body">' +
+        '<div class="card-title">' + escapeHtml(item.title) + '</div>' +
+        '<div class="card-meta">' + escapeHtml(item.seller) + '</div>' +
+        '<div class="price">' + priceIcon + escapeHtml(item.price) + '</div>' +
+      '</div>';
+
+    card.onclick=()=>openDetail(item);
+    grid.appendChild(card);
   });
 }
+
 function renderSellers(){
   $("sellerPanel").classList.toggle("hidden",!state.sellerMode);
   if(!state.sellerMode)return;
