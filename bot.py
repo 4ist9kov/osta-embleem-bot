@@ -366,16 +366,17 @@ def fetch_site_searches():
 def detect_sale_type(markdown):
     text = re.sub(r"\s+", " ", (markdown or "")).lower()
 
-    # Osta.ee's explicit "Osta kohe" means a fixed-price sale.
-    if "osta kohe" in text:
-        return "Без аукциона"
-
+    # OstaKohe can also exist on an auction, so it is not sufficient by itself.
     auction_signals = [
+        "tee pakkumine oksjonil",
+        "hetke hind",
+        "pikenev lõpp",
+        "viimati pakkus",
+        "pakkumise samm",
+        "sinu pakkumine",
+        "pakkumised",
         "enampakkumine",
         "enampakkumisel",
-        "pakkumise samm",
-        "pakkumised",
-        "hetke hind",
         "oksjon",
         "auction",
         "bidding",
@@ -385,11 +386,14 @@ def detect_sale_type(markdown):
         return "Аукцион"
 
     fixed_signals = [
+        "ostakohe",
+        "osta kohe",
         "fikseeritud hind",
         "kohe ostmiseks",
         "osta nüüd",
         "buy now",
     ]
+
     if any(signal in text for signal in fixed_signals):
         return "Без аукциона"
 
@@ -769,6 +773,10 @@ def send_full_list(token, chat_id, items, page=0):
     page = max(0, min(page, total_pages - 1))
     start_i = page * per_page
     page_items = ordered[start_i:start_i + per_page]
+
+    # Refresh sale type for the listings currently shown in the list.
+    for item in page_items:
+        enrich_item_sale_type(item)
 
     lines = [
         f"📋 <b>Эмблемы: {len(ordered)}</b>",
