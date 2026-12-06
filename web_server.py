@@ -14,6 +14,7 @@ from bot import (
     load_sellers,
     save_sellers,
     seller_url,
+    save_items,
     download_image,
 )
 
@@ -124,22 +125,27 @@ class Handler(BaseHTTPRequestHandler):
 
             items = list(load_items().values())
             sellers = load_sellers()
+            changed = False
 
-            # The seller-page parser already stores the listing's own
-            # img-osta.ee URL in item["image"]. Do not overwrite it with a
-            # second per-item scraper.
+            # Sale type is cached per listing. Re-check only listings that
+            # have no cached classification.
             for item in items:
+                if not item.get("sale_type"):
+                    try:
+                        enrich_item_sale_type(item)
+                        changed = True
+                    except Exception:
+                        item["sale_type"] = "Не удалось определить"
+
                 item["image_proxy"] = (
                     "/api/image?id="
                     + item.get("id", "")
                     + "&v="
-                    + str(int(time.time()))
+                    + str(item.get("id", ""))
                 )
 
-                try:
-                    enrich_item_sale_type(item)
-                except Exception:
-                    item["sale_type"] = item.get("sale_type", "Не удалось определить")
+            if changed:
+                save_items({item["id"]: item for item in items})
 
             self.send_json({
                 "items": items,
@@ -151,21 +157,19 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/image":
             item_id = parse_qs(parsed.query).get("id", [""])[0]
             item = load_items().get(item_id)
-            if not item:
+            if not item or not item.get("image"):
                 self.send_error(404)
                 return
 
             try:
-                # Use the exact image URL stored from the seller listing.
-                if not item.get("image"):
-                    enrich_item_image(item)
                 image = download_image(item)
                 if not image:
                     self.send_error(404)
                     return
+
                 self.send_response(200)
                 self.send_header("Content-Type", image["content_type"])
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", "public, max-age=3600")
                 self.send_header("Content-Length", str(len(image["bytes"])))
                 self.end_headers()
                 self.wfile.write(image["bytes"])
