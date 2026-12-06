@@ -760,7 +760,6 @@ def download_image(item):
 
 
 def send_item_card(token, chat_id, item, index, total):
-    item = enrich_item_image(item)
     item = enrich_item_sale_type(item)
 
     caption = (
