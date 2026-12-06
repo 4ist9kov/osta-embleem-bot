@@ -774,7 +774,6 @@ def send_full_list(token, chat_id, items, page=0):
     start_i = page * per_page
     page_items = ordered[start_i:start_i + per_page]
 
-    # Refresh sale type for the listings currently shown in the list.
     for item in page_items:
         enrich_item_sale_type(item)
 
@@ -787,14 +786,21 @@ def send_full_list(token, chat_id, items, page=0):
 
     for offset, item in enumerate(page_items, start=1):
         idx = start_i + offset - 1
-        sale_type = item.get("sale_type", "Не определено")
-        type_icon = "🔨" if sale_type == "Аукцион" else "💰" if sale_type == "Без аукциона" else "❔"
+        sale_type = item.get("sale_type", "Не удалось определить")
+        if sale_type == "Аукцион":
+            type_icon = "🔨"
+        elif sale_type == "Без аукциона":
+            type_icon = "💰"
+        else:
+            type_icon = "❔"
+
         lines.append(
-            f"<b>{idx + 1}.</b> {esc(item.get('title', 'Без названия'))}
-"
+            f"<b>{idx + 1}.</b> {esc(item.get('title', 'Без названия'))}\n"
             f"   👤 {esc(item.get('seller', 'Osta.ee'))}  "
-            f"💶 {esc(item.get('price', 'Не указана'))}  {type_icon} {esc(sale_type)}"
+            f"💶 {esc(item.get('price', 'Не указана'))}  "
+            f"{type_icon} {esc(sale_type)}"
         )
+
         keyboard["inline_keyboard"].append([
             {
                 "text": f"📷 Открыть #{idx + 1}",
@@ -821,7 +827,6 @@ def send_full_list(token, chat_id, items, page=0):
         "\n".join(lines),
         keyboard,
     )
-
 
 def answer_callback(token, callback_id):
     try:
