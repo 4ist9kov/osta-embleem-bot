@@ -96,7 +96,8 @@ def check_sellers(token, chat_id):
         except Exception as exc:
             print("Telegram send error:", exc)
 
-    seen.update(all_items.keys())
+    # Do not mark the entire current catalog as seen here.
+    # Only listings that were successfully classified above are added to seen.
     save_seen(seen)
 
     if failures:
