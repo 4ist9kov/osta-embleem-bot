@@ -80,6 +80,7 @@ SELLERS_FILE = Path("sellers.json")
 UPDATE_FILE = Path("update_offset.txt")
 STATE_FILE = Path("user_state.json")
 TIMEOUT = 40
+SALE_TYPE_VERSION = 2
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://(?:www\.)?osta\.ee/[^)]+?-?(\d{6,})\.html[^)]*)\)")
 PRICE_RE = re.compile(r"(\d+(?:[.,]\d{1,2})?)\s*€|€\s*(\d+(?:[.,]\d{1,2})?)", re.I)
 
@@ -363,9 +364,11 @@ def enrich_item_sale_type(item):
     try:
         markdown = fetch_reader(item["url"])
         item["sale_type"] = detect_sale_type(markdown)
+        item["sale_type_version"] = SALE_TYPE_VERSION
     except Exception as exc:
         print("Sale type fetch failed:", item.get("id"), exc)
         item["sale_type"] = "Не удалось определить"
+        item["sale_type_version"] = SALE_TYPE_VERSION
     return item
 
 
