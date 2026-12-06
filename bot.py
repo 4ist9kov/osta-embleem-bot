@@ -312,6 +312,35 @@ def fetch_site_searches():
             print(f"site:{term}: ERROR {exc}")
     return result, failures
 
+def detect_sale_type(markdown):
+    text = re.sub(r"\s+", " ", (markdown or "")).lower()
+    auction_signals = [
+        "enampakkumine", "enampakkumisel", "pakkumise samm",
+        "pakkumised", "hetke hind", "oksjon", "auction", "bidding",
+    ]
+    fixed_signals = [
+        "osta kohe", "fikseeritud hind", "kohe ostmiseks",
+        "osta nüüd", "buy now",
+    ]
+    auction_score = sum(1 for signal in auction_signals if signal in text)
+    fixed_score = sum(1 for signal in fixed_signals if signal in text)
+    if auction_score > 0 and auction_score >= fixed_score:
+        return "Аукцион"
+    if fixed_score > 0 and fixed_score > auction_score:
+        return "Без аукциона"
+    return "Не удалось определить"
+
+
+def enrich_item_sale_type(item):
+    try:
+        markdown = fetch_reader(item["url"])
+        item["sale_type"] = detect_sale_type(markdown)
+    except Exception as exc:
+        print("Sale type fetch failed:", item.get("id"), exc)
+        item["sale_type"] = "Не удалось определить"
+    return item
+
+
 def fetch_seller(seller, url):
     markdown = fetch_reader(url)
     items = parse_reader(markdown, seller)
@@ -490,10 +519,12 @@ def enrich_item_image(item):
 
 def send_item_card(token, chat_id, item, index, total):
     item = enrich_item_image(item)
+    item = enrich_item_sale_type(item)
     caption = (
         f"🏷 <b>{esc(item['title'])}</b>\n"
         f"👤 Продавец: <b>{esc(item['seller'])}</b>\n"
         f"💶 Цена: <b>{esc(item['price'])}</b>\n"
+        f"🔨 Тип: <b>{esc(item.get('sale_type', 'Не удалось определить'))}</b>\n"
         f"📦 Лот: <code>{esc(item['id'])}</code>\n\n"
         f"Карточка {index + 1} из {total}"
     )
@@ -776,6 +807,7 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
 
 def send_new_item(token, chat_id, item):
     item = enrich_item_image(item)
+    item = enrich_item_sale_type(item)
     caption = (
         "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
         f"🏷 <b>{esc(item['title'])}</b>\n"
