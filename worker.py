@@ -69,8 +69,20 @@ def check_sellers(token, chat_id):
             previous = cached_items.get(item_id, {})
             if not item.get("image") and previous.get("image"):
                 item["image"] = previous["image"]
-            if not item.get("sale_type") and previous.get("sale_type"):
+            if (
+                previous.get("sale_type")
+                and previous.get("sale_type_version") == 2
+                and not item.get("sale_type")
+            ):
                 item["sale_type"] = previous["sale_type"]
+                item["sale_type_version"] = 2
+
+        # Reclassify old cached listings once after the classifier changes.
+        from bot import enrich_item_sale_type
+        for item in all_items.values():
+            if item.get("sale_type_version") != 2:
+                enrich_item_sale_type(item)
+
         save_items(all_items)
     elif cached_items:
         all_items = cached_items
