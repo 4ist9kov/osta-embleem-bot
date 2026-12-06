@@ -1003,7 +1003,7 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
                     send_full_list(token, chat_id, items, int(data.split(":", 1)[1]))
                 except (ValueError, IndexError):
                     pass
-                        elif data == "menu":
+            elif data == "menu":
                 send_main_menu(token, chat_id)
             elif data == "sellers":
                 send_sellers(token, chat_id, sellers)
