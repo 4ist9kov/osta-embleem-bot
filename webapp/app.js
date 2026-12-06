@@ -1,6 +1,6 @@
 const tg=window.Telegram?.WebApp;
 if(tg){tg.ready();tg.expand();}
-const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false};
+const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false,reminders:new Set()};
 const $=id=>document.getElementById(id);
 function initData(){return tg?.initData||"";}
 async function api(path,options={}){
@@ -20,6 +20,22 @@ function filteredItems(){
   if(state.filter==="fixed")list=list.filter(x=>x.sale_type==="Без аукциона");
   if(state.filter==="auction")list=list.filter(x=>x.sale_type==="Аукцион");
   return list;
+}
+function remainingText(endsAt){
+  if(!endsAt)return "";
+  const seconds=Math.max(0,Number(endsAt)-Math.floor(Date.now()/1000));
+  if(seconds<=0)return "⏳ Лот закончился";
+  const days=Math.floor(seconds/86400);
+  const hours=Math.floor((seconds%86400)/3600);
+  const minutes=Math.floor((seconds%3600)/60);
+  if(days>0)return "⏳ До конца: "+days+" д. "+hours+" ч.";
+  if(hours>0)return "⏳ До конца: "+hours+" ч. "+minutes+" мин.";
+  return "⏳ До конца: "+minutes+" мин.";
+}
+function syncCountdowns(){
+  document.querySelectorAll("[data-ends-at]").forEach(el=>{
+    el.textContent=remainingText(el.dataset.endsAt);
+  });
 }
 function render(){
   const list=filteredItems();
@@ -55,6 +71,7 @@ function render(){
         '<div class="card-title">' + escapeHtml(item.title) + '</div>' +
         '<div class="card-meta">' + escapeHtml(item.seller) + '</div>' +
         '<div class="price">' + priceIcon + escapeHtml(item.price) + '</div>' +
+        (item.ends_at ? '<div class="card-countdown" data-ends-at="'+item.ends_at+'">'+remainingText(item.ends_at)+'</div>' : '') +
       '</div>';
 
     card.onclick=()=>openDetail(item);
@@ -76,21 +93,60 @@ function renderSellers(){
 function openDetail(item){
   const d=$("detail"),c=$("detailContent");
   const image=item.image_proxy
-  ? '<img class="detail-img" src="'+item.image_proxy+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
-  : '<div class="detail-placeholder">🇪🇪</div>';
+    ? '<img class="detail-img" src="'+item.image_proxy+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
+    : '<div class="detail-placeholder">🇪🇪</div>';
+
+  const reminderOn=state.reminders.has(String(item.id));
+  const reminderButton=item.ends_at
+    ? '<button id="reminderBtn" class="reminder-btn">'+
+        (reminderOn?"🔕 Напоминание включено":"🔔 Напомнить за 30 минут")+
+      '</button>'
+    : '';
+
   c.innerHTML=image+
     '<div class="detail-title">'+escapeHtml(item.title)+'</div>'+
     '<div class="detail-price">'+(item.sale_type==="Аукцион"?"🔨 ":"💰 ")+escapeHtml(item.price)+'</div>'+
+    (item.ends_at ? '<div class="detail-row"><span class="detail-label">Время</span><strong id="detailCountdown" data-ends-at="'+item.ends_at+'">'+remainingText(item.ends_at)+'</strong></div>' : '')+
     '<div class="detail-row"><span class="detail-label">Продавец</span><strong>'+escapeHtml(item.seller)+'</strong></div>'+
     '<div class="detail-row"><span class="detail-label">Тип</span><strong>'+saleBadge(item.sale_type)+'</strong></div>'+
     '<div class="detail-row"><span class="detail-label">Лот</span><strong>'+escapeHtml(item.id)+'</strong></div>'+
+    reminderButton+
     '<a class="open-btn" href="'+item.url+'" target="_blank">🔗 Открыть на Osta.ee</a>';
+
   d.classList.remove("hidden");
-  if(tg?.BackButton){tg.BackButton.show();tg.BackButton.onClick(closeDetail);}
+
+  const rb=$("reminderBtn");
+  if(rb){
+    rb.onclick=async()=>{
+      const enabled=!state.reminders.has(String(item.id));
+      try{
+        const data=await api("/api/reminder",{
+          method:"POST",
+          body:JSON.stringify({item_id:item.id,enabled})
+        });
+        state.reminders=new Set(data.reminders||[]);
+        rb.textContent=enabled?"🔕 Напоминание включено":"🔔 Напомнить за 30 минут";
+        toast(enabled?"Напоминание включено":"Напоминание отключено");
+      }catch(e){toast(e.message)}
+    };
+  }
+
+  if(tg?.BackButton){
+    tg.BackButton.show();
+    tg.BackButton.onClick(closeDetail);
+  }
   tg?.HapticFeedback?.impactOccurred?.("light");
 }
 function closeDetail(){$("detail").classList.add("hidden");tg?.BackButton?.hide();}
-async function load(){const data=await api("/api/catalog");state.items=data.items||[];state.sellers=data.sellers||[];render();renderSellers();}
+async function load(){
+  const data=await api("/api/catalog");
+  state.items=data.items||[];
+  state.sellers=data.sellers||[];
+  state.reminders=new Set((data.reminders||[]).map(String));
+  render();
+  renderSellers();
+  syncCountdowns();
+}
 function escapeHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");}
 $("searchInput").addEventListener("input",e=>{state.query=e.target.value;$("clearSearch").classList.toggle("hidden",!state.query);render();});
 $("clearSearch").onclick=()=>{$("searchInput").value="";state.query="";$("clearSearch").classList.add("hidden");render();};
@@ -100,3 +156,5 @@ document.querySelectorAll(".nav-item").forEach(btn=>btn.onclick=()=>{document.qu
 $("detailBackdrop").onclick=closeDetail;$("closeDetail").onclick=closeDetail;
 $("addSellerBtn").onclick=async()=>{const username=prompt("Username продавца Osta.ee:");if(!username)return;try{await api("/api/sellers/add",{method:"POST",body:JSON.stringify({seller:username})});await load();toast("Продавец добавлен")}catch(e){toast(e.message)}};
 (async()=>{try{await load()}catch(e){$("catalog").innerHTML="";$("empty").classList.remove("hidden");$("empty").querySelector("h2").textContent="Не удалось загрузить каталог";$("empty").querySelector("p").textContent=e.message}})();
+
+setInterval(syncCountdowns,30000);
