@@ -28,7 +28,7 @@ function render(){
   const grid=$("catalog");grid.innerHTML="";
   list.forEach(item=>{
     const card=document.createElement("article");card.className="card";
-    const image=item.image?'<img loading="lazy" src="'+item.image+'" alt="">':'<div class="placeholder">🇪🇪</div>';
+    const image='<img loading="lazy" src="'+(item.image_proxy||item.image||'')+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'+'<div class="placeholder" style="display:none">🇪🇪</div>';
     card.innerHTML='<div class="thumb">'+image+'<div class="badge '+saleClass(item.sale_type)+'">'+saleBadge(item.sale_type)+'</div></div><div class="card-body"><div class="card-title">'+escapeHtml(item.title)+'</div><div class="card-meta">'+escapeHtml(item.seller)+'</div><div class="price">'+escapeHtml(item.price)+'</div></div>';
     card.onclick=()=>openDetail(item);grid.appendChild(card);
   });
@@ -46,7 +46,7 @@ function renderSellers(){
 }
 function openDetail(item){
   const d=$("detail"),c=$("detailContent");
-  const image=item.image?'<img class="detail-img" src="'+item.image+'" alt="">':'<div class="detail-placeholder">🇪🇪</div>';
+  const image='<img class="detail-img" src="'+(item.image_proxy||item.image||'')+'" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'+'<div class="detail-placeholder" style="display:none">🇪🇪</div>';
   c.innerHTML=image+
     '<div class="detail-title">'+escapeHtml(item.title)+'</div>'+
     '<div class="detail-price">'+escapeHtml(item.price)+'</div>'+
