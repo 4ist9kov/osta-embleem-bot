@@ -229,8 +229,9 @@ def search_site(term):
     # Osta.ee has a public search page. The Reader proxy avoids the 403
     # returned to GitHub-hosted runners by the site.
     search_url = (
-        "https://www.osta.ee/?fuseaction=search.search"
-        "&q%5Bsearch%5D=" + quote(term, safe="")
+        "https://www.osta.ee/index.php?fuseaction=search.search"
+        "&q%5Bq%5D=" + quote(term, safe="")
+        + "&q%5Bshow_items%5D=1&q%5Bshow_shop%5D=1&q%5Btype%5D=all"
     )
     markdown = fetch_reader(search_url)
     return parse_search_results(markdown)
