@@ -5,6 +5,15 @@ primary_region = "fra"
 
 [env]
   PYTHONUNBUFFERED = "1"
+  WEB_APP_URL = "https://osta-embleem-monitor-4ist9kov.fly.dev/"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
 
 [[vm]]
   memory = "256mb"
