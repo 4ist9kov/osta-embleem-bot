@@ -816,6 +816,7 @@ def send_new_item(token, chat_id, item):
         f"🏷 <b>{esc(item['title'])}</b>\n"
         f"👤 Продавец: <b>{esc(item['seller'])}</b>\n"
         f"💶 Цена: <b>{esc(item['price'])}</b>\n"
+        f"🔨 Тип: <b>{esc(item.get('sale_type', 'Не удалось определить'))}</b>\n"
         f'🔗 <a href="{item["url"]}">Открыть объявление</a>'
     )
 
