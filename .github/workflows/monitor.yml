@@ -22,18 +22,18 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Check Osta.ee
+      - name: Check Osta.ee and Telegram
         env:
           TELEGRAM_BOT_TOKEN: \${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: \${{ secrets.TELEGRAM_CHAT_ID }}
         run: python bot.py
 
-      - name: Save seen listings
+      - name: Save bot state
         run: |
           git config user.name "osta-embleem-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet -- seen.json; then
-            git add seen.json
-            git commit -m "Update seen Osta listings"
+          if ! git diff --quiet -- seen.json items.json update_offset.txt; then
+            git add seen.json items.json update_offset.txt
+            git commit -m "Update Osta and Telegram bot state"
             git push
           fi
