@@ -193,11 +193,12 @@ def fetch_reader(url):
 
 def fetch_image_urls(url, title=""):
     try:
+        # Ask Jina for its structured image summary first.
         response = requests.get(
             "https://r.jina.ai/" + url,
             headers={
                 **HEADERS,
-                "Accept": "text/markdown",
+                "Accept": "application/json",
                 "X-Retain-Images": "all",
                 "X-With-Generated-Alt": "true",
                 "X-With-Images-Summary": "true",
@@ -206,54 +207,66 @@ def fetch_image_urls(url, title=""):
             timeout=TIMEOUT,
         )
         response.raise_for_status()
-        markdown = response.text
 
-        pairs = re.findall(
-            r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
-            markdown,
+        candidates = []
+
+        try:
+            payload = response.json()
+            data = payload.get("data", payload)
+
+            def collect(value):
+                found = []
+                if isinstance(value, str):
+                    if value.startswith("http://") or value.startswith("https://"):
+                        found.append(value)
+                elif isinstance(value, list):
+                    for nested in value:
+                        found.extend(collect(nested))
+                elif isinstance(value, dict):
+                    for key, nested in value.items():
+                        key_low = str(key).lower()
+                        if key_low in {"images", "image", "url", "src", "original", "original_url"}:
+                            found.extend(collect(nested))
+                        elif isinstance(nested, (dict, list)):
+                            found.extend(collect(nested))
+                return found
+
+            candidates.extend(collect(data.get("images") if isinstance(data, dict) else data))
+            if isinstance(data, dict):
+                candidates.extend(collect(data.get("content", "")))
+        except ValueError:
+            pass
+
+        # Fallback to the Markdown representation.
+        markdown = response.text
+        candidates.extend(
+            image_url
+            for _, image_url in re.findall(
+                r"!\[([^\]]*)\]\((https?://[^)\s]+)\)",
+                markdown,
+            )
         )
 
-        title_words = [
-            word for word in re.findall(
-                r"[a-zA-Z0-9À-ž]+", (title or "").lower()
-            )
-            if len(word) >= 3
-        ]
+        blocked = (
+            "logo", "favicon", "avatar", "facebook", "twitter",
+            "youtube", "banner", "sprite",
+        )
 
-        blocked = [
-            "logo", "icon", "avatar", "favicon",
-            "facebook", "twitter", "youtube",
-            "smart-id", "mobile-id", "ostalee", "banner",
-        ]
-
-        scored = []
-        seen_urls = set()
-
-        for alt, image_url in pairs:
-            image_url = image_url.rstrip(".,)")
-            if image_url in seen_urls:
+        unique = []
+        for image_url in candidates:
+            image_url = urljoin(url, image_url).rstrip(".,)")
+            if image_url in unique:
                 continue
-            seen_urls.add(image_url)
-
-            low_url = image_url.lower()
-            low_alt = alt.lower()
-
-            if any(marker in low_url or marker in low_alt for marker in blocked):
+            if any(marker in image_url.lower() for marker in blocked):
                 continue
+            unique.append(image_url)
 
-            score = 0
+        if unique:
+            print("Jina images:", url, "count=", len(unique), "first=", unique[0])
 
-            if title and title.lower() in low_alt:
-                score += 100
-            score += sum(8 for word in title_words if word in low_alt)
-            score += max(0, 20 - len(scored))
-
-            scored.append((score, image_url))
-
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [image_url for _, image_url in scored]
+        return unique
     except Exception as exc:
-        print("Jina image extraction failed:", exc)
+        print("Jina image extraction failed:", url, exc)
         return []
 
 
