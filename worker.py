@@ -1,4 +1,6 @@
+import json
 import os
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -11,10 +13,36 @@ from bot import (
     save_items,
     save_seen,
     send_new_item,
-    enrich_item_sale_type,
+    telegram_api,
 )
+from web_server import start_web_server
 
 POLL_SECONDS = 60
+WEB_APP_URL = os.environ.get(
+    "WEB_APP_URL",
+    "https://osta-embleem-monitor-4ist9kov.fly.dev/",
+)
+
+
+def set_menu_button(token):
+    try:
+        telegram_api(
+            token,
+            "setChatMenuButton",
+            {
+                "menu_button": json.dumps(
+                    {
+                        "type": "web_app",
+                        "text": "Каталог",
+                        "web_app": {"url": WEB_APP_URL},
+                    },
+                    ensure_ascii=False,
+                )
+            },
+        )
+        print("Telegram Mini App menu button configured.")
+    except Exception as exc:
+        print("Mini App menu button setup failed:", exc)
 
 
 def check_sellers(token, chat_id):
@@ -50,13 +78,9 @@ def check_sellers(token, chat_id):
 
     for item in new_items:
         try:
-            item = enrich_item_sale_type(item)
-            if item.get("sale_type") == "Без аукциона":
-                send_new_item(token, chat_id, item)
-            else:
-                print("No notification for", item["id"], item.get("sale_type"))
+            send_new_item(token, chat_id, item)
             seen.add(item["id"])
-            print("New item sent:", item["id"], item["title"])
+            print("New item processed:", item["id"], item["title"])
         except Exception as exc:
             print("Telegram send error:", exc)
 
@@ -79,6 +103,9 @@ def main():
     if not token or not chat_id:
         raise SystemExit("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
 
+    threading.Thread(target=start_web_server, daemon=True).start()
+    set_menu_button(token)
+
     last_check = 0
 
     print("Osta Embleem Bot started.")
@@ -94,7 +121,6 @@ def main():
         items = load_items()
 
         try:
-            # Long polling keeps Telegram controls responsive.
             process_updates(
                 token,
                 chat_id,
