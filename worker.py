@@ -78,12 +78,7 @@ def check_sellers(token, chat_id):
                 item["sale_type"] = previous["sale_type"]
                 item["sale_type_version"] = 2
 
-        # Reclassify old cached listings once after the classifier changes.
-        from bot import enrich_item_sale_type
-        for item in all_items.values():
-            if item.get("sale_type_version") != 2:
-                enrich_item_sale_type(item)
-
+        # Sale type and end time now come from the seller-page block.
         save_items(all_items)
     elif cached_items:
         all_items = cached_items
