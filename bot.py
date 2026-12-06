@@ -191,52 +191,69 @@ def fetch_reader(url):
 
 
 
-def fetch_image_urls(url):
+def fetch_image_urls(url, title=""):
     try:
         response = requests.get(
             "https://r.jina.ai/" + url,
             headers={
                 **HEADERS,
-                "Accept": "application/json",
-                "X-With-Images-Summary": "true",
+                "Accept": "text/markdown",
                 "X-Retain-Images": "all",
+                "X-With-Generated-Alt": "true",
+                "X-With-Images-Summary": "true",
+                "X-No-Cache": "true",
             },
             timeout=TIMEOUT,
         )
         response.raise_for_status()
-        payload = response.json()
+        markdown = response.text
 
-        candidates = []
+        pairs = re.findall(
+            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
+            markdown,
+        )
 
-        data = payload.get("data", payload)
-        images = data.get("images") if isinstance(data, dict) else None
+        title_words = [
+            word for word in re.findall(
+                r"[a-zA-Z0-9À-ž]+", (title or "").lower()
+            )
+            if len(word) >= 3
+        ]
 
-        def collect(value):
-            if isinstance(value, str):
-                if value.startswith("http://") or value.startswith("https://"):
-                    candidates.append(value)
-            elif isinstance(value, list):
-                for item in value:
-                    collect(item)
-            elif isinstance(value, dict):
-                for item in value.values():
-                    collect(item)
+        blocked = [
+            "logo", "icon", "avatar", "favicon",
+            "facebook", "twitter", "youtube",
+            "smart-id", "mobile-id", "ostalee", "banner",
+        ]
 
-        collect(images)
+        scored = []
+        seen_urls = set()
 
-        # Fallback: inspect returned content too.
-        if isinstance(data, dict):
-            collect(data.get("content", ""))
-
-        unique = []
-        for image_url in candidates:
+        for alt, image_url in pairs:
             image_url = image_url.rstrip(".,)")
-            if image_url not in unique:
-                unique.append(image_url)
+            if image_url in seen_urls:
+                continue
+            seen_urls.add(image_url)
 
-        return unique
+            low_url = image_url.lower()
+            low_alt = alt.lower()
+
+            if any(marker in low_url or marker in low_alt for marker in blocked):
+                continue
+
+            score = 0
+
+            if title and title.lower() in low_alt:
+                score += 100
+            score += sum(8 for word in title_words if word in low_alt)
+            score += max(0, 20 - len(scored))
+
+            scored.append((score, image_url))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [image_url for _, image_url in scored]
     except Exception as exc:
-        print("Jina image summary failed:", exc)
+        print("Jina image extraction failed:", exc)
         return []
 
 
@@ -366,35 +383,27 @@ def fetch_site_searches():
 def detect_sale_type(markdown):
     text = re.sub(r"\s+", " ", (markdown or "")).lower()
 
-    # OstaKohe can also exist on an auction, so it is not sufficient by itself.
-    auction_signals = [
-        "tee pakkumine oksjonil",
-        "hetke hind",
-        "pikenev lõpp",
-        "viimati pakkus",
-        "pakkumise samm",
-        "sinu pakkumine",
-        "pakkumised",
-        "enampakkumine",
-        "enampakkumisel",
-        "oksjon",
-        "auction",
-        "bidding",
-    ]
+    has_buy_now = "ostakohe" in text or "osta kohe" in text
+    has_bid_button = "tee pakkumine oksjonil" in text
+    has_current_bid = "hetke hind" in text
+    has_auction_state = any(
+        signal in text
+        for signal in [
+            "pikenev lõpp",
+            "viimati pakkus",
+            "pakkumise samm",
+            "sinu pakkumine",
+            "pakkumised",
+        ]
+    )
 
-    if any(signal in text for signal in auction_signals):
+    if has_bid_button:
         return "Аукцион"
 
-    fixed_signals = [
-        "ostakohe",
-        "osta kohe",
-        "fikseeritud hind",
-        "kohe ostmiseks",
-        "osta nüüd",
-        "buy now",
-    ]
+    if has_current_bid and has_auction_state:
+        return "Аукцион"
 
-    if any(signal in text for signal in fixed_signals):
+    if has_buy_now:
         return "Без аукциона"
 
     return "Не удалось определить"
@@ -592,45 +601,34 @@ def enrich_item_image(item):
         return item
 
     try:
-        candidates = fetch_image_urls(item["url"])
-
-        # Filter out obvious site UI assets and prefer larger-looking item photos.
-        filtered = [
-            url for url in candidates
-            if not any(
-                marker in url.lower()
-                for marker in [
-                    "logo", "icon", "avatar", "favicon",
-                    "facebook", "twitter", "youtube",
-                    "id-card", "mobile-id", "smart-id",
-                ]
-            )
-        ]
-
-        if filtered:
-            item["image"] = filtered[0]
+        candidates = fetch_image_urls(
+            item["url"],
+            title=item.get("title", ""),
+        )
+        if candidates:
+            item["image"] = candidates[0]
+            print("Selected image:", item.get("id"), item["image"])
             return item
 
-        # Fallback to the normal Reader markdown.
         markdown = fetch_reader(item["url"])
-
-        candidates = re.findall(
-            r"!\[[^\]]*\]\((https?://[^)\s]+)",
+        pairs = re.findall(
+            r"!\\[([^\\]]*)\\]\\((https?://[^)\\s]+)\\)",
             markdown,
         )
-        candidates += re.findall(
-            r"https?://[^\s<>\"']+\.(?:jpg|jpeg|png|webp)(?:\?[^\s<>\"']*)?",
-            markdown,
-            re.I,
-        )
+        title = item.get("title", "").lower()
 
-        for image_url in candidates:
-            image_url = image_url.rstrip(".,)")
+        for alt, image_url in pairs:
+            if title and title in alt.lower():
+                item["image"] = image_url.rstrip(".,)")
+                return item
+
+        for alt, image_url in pairs:
+            low = image_url.lower() + " " + alt.lower()
             if not any(
-                marker in image_url.lower()
+                marker in low
                 for marker in ["logo", "icon", "avatar", "favicon"]
             ):
-                item["image"] = image_url
+                item["image"] = image_url.rstrip(".,)")
                 return item
 
     except Exception as exc:
@@ -1047,7 +1045,7 @@ def send_new_item(token, chat_id, item):
 
     if item.get("sale_type") != "Без аукциона":
         print("Skipping notification:", item.get("id"), item.get("sale_type"))
-        return
+        return False
 
     caption = (
         "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
@@ -1088,7 +1086,7 @@ def send_new_item(token, chat_id, item):
                 timeout=TIMEOUT,
             )
             if response.ok and response.json().get("ok"):
-                return
+                return True
             print("Notification image upload failed:", response.text)
         except Exception as exc:
             print("Notification image upload exception:", exc)
