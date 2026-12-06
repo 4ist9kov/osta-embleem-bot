@@ -125,14 +125,10 @@ class Handler(BaseHTTPRequestHandler):
             items = list(load_items().values())
             sellers = load_sellers()
 
-            # Resolve the current main image and sale type for each listing.
-            # The Mini App receives the real image URL directly, avoiding a
-            # second download/proxy step that was causing blank placeholders.
+            # The seller-page parser already stores the listing's own
+            # img-osta.ee URL in item["image"]. Do not overwrite it with a
+            # second per-item scraper.
             for item in items:
-                try:
-                    enrich_item_image(item)
-                except Exception:
-                    item["image"] = None
                 item["image_proxy"] = (
                     "/api/image?id="
                     + item.get("id", "")
