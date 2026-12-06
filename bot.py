@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote, urljoin
 
@@ -517,25 +518,76 @@ def enrich_item_image(item):
 
     try:
         markdown = fetch_reader(item["url"])
-        candidates = re.findall(
-            r"!\[[^\]]*\]\((https?://[^)]+)\)",
-            markdown,
-        )
-        if candidates:
-            item["image"] = candidates[0]
-            return item
 
-        candidates = re.findall(
-            r"https?://[^\s)<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s)<>]*)?",
+        candidates = []
+
+        # Markdown images.
+        candidates.extend(re.findall(
+            r"!\[[^\]]*\]\((https?://[^)\s]+)",
+            markdown,
+        ))
+
+        # Plain image URLs in the Reader output.
+        candidates.extend(re.findall(
+            r"https?://[^\s<>\"]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s<>\"]*)?",
             markdown,
             re.I,
-        )
-        if candidates:
-            item["image"] = candidates[0]
+        ))
+
+        # Prefer likely large/original image URLs.
+        unique = []
+        for url in candidates:
+            url = url.rstrip(".,)")
+            if url not in unique:
+                unique.append(url)
+
+        if unique:
+            item["image"] = unique[0]
+
     except Exception as exc:
-        print("Image fetch failed:", item.get("id"), exc)
+        print("Image lookup failed:", item.get("id"), exc)
 
     return item
+
+
+def download_image(item):
+    image_url = item.get("image")
+    if not image_url:
+        return None
+
+    try:
+        response = requests.get(
+            image_url,
+            headers=HEADERS,
+            timeout=TIMEOUT,
+        )
+        response.raise_for_status()
+
+        content_type = response.headers.get("content-type", "").lower()
+        if not content_type.startswith("image/"):
+            print("Not an image:", item.get("id"), content_type)
+            return None
+
+        data = response.content
+        if not data:
+            return None
+
+        extension = "jpg"
+        if "png" in content_type:
+            extension = "png"
+        elif "webp" in content_type:
+            extension = "webp"
+        elif "jpeg" in content_type:
+            extension = "jpg"
+
+        return {
+            "bytes": data,
+            "filename": f"embleem_{item.get('id', 'image')}.{extension}",
+            "content_type": content_type,
+        }
+    except Exception as exc:
+        print("Image download failed:", item.get("id"), exc)
+        return None
 
 
 def send_item_card(token, chat_id, item, index, total):
@@ -570,12 +622,36 @@ def send_item_card(token, chat_id, item, index, total):
         {"text": "🏠 Меню", "callback_data": "menu"},
     ])
 
-    if item.get("image"):
+    markup = json.dumps(keyboard, ensure_ascii=False)
+
+    image = download_image(item)
+    if image:
         try:
-            send_screen_photo(token, chat_id, item["image"], caption, keyboard)
-            return
+            response = requests.post(
+                f"https://api.telegram.org/bot{token}/sendPhoto",
+                data={
+                    "chat_id": chat_id,
+                    "caption": caption,
+                    "parse_mode": "HTML",
+                    "reply_markup": markup,
+                },
+                files={
+                    "photo": (
+                        image["filename"],
+                        BytesIO(image["bytes"]),
+                        image["content_type"],
+                    )
+                },
+                timeout=TIMEOUT,
+            )
+            if response.ok:
+                result = response.json()
+                if result.get("ok"):
+                    remember_screen(result["result"]["message_id"], chat_id)
+                    return
+            print("Telegram upload failed:", response.text)
         except Exception as exc:
-            print("sendPhoto failed:", exc)
+            print("Telegram upload exception:", exc)
 
     send_screen_text(
         token,
@@ -821,9 +897,11 @@ def process_updates(token, chat_id, items, sellers, poll_timeout=1):
 def send_new_item(token, chat_id, item):
     item = enrich_item_image(item)
     item = enrich_item_sale_type(item)
+
     if item.get("sale_type") != "Без аукциона":
         print("Skipping notification:", item.get("id"), item.get("sale_type"))
         return
+
     caption = (
         "🔔 <b>Новая эмблема на Osta.ee</b>\n\n"
         f"🏷 <b>{esc(item['title'])}</b>\n"
@@ -840,21 +918,33 @@ def send_new_item(token, chat_id, item):
             [{"text": "🏠 Меню", "callback_data": "menu"}],
         ]
     }
+    markup = json.dumps(keyboard, ensure_ascii=False)
 
-    if item.get("image"):
-        response = requests.post(
-            f"https://api.telegram.org/bot{token}/sendPhoto",
-            data={
-                "chat_id": chat_id,
-                "photo": item["image"],
-                "caption": caption,
-                "parse_mode": "HTML",
-                "reply_markup": json.dumps(keyboard, ensure_ascii=False),
-            },
-            timeout=TIMEOUT,
-        )
-        if response.ok:
-            return
+    image = download_image(item)
+    if image:
+        try:
+            response = requests.post(
+                f"https://api.telegram.org/bot{token}/sendPhoto",
+                data={
+                    "chat_id": chat_id,
+                    "caption": caption,
+                    "parse_mode": "HTML",
+                    "reply_markup": markup,
+                },
+                files={
+                    "photo": (
+                        image["filename"],
+                        BytesIO(image["bytes"]),
+                        image["content_type"],
+                    )
+                },
+                timeout=TIMEOUT,
+            )
+            if response.ok and response.json().get("ok"):
+                return
+            print("Notification image upload failed:", response.text)
+        except Exception as exc:
+            print("Notification image upload exception:", exc)
 
     telegram_api(
         token,
@@ -863,7 +953,7 @@ def send_new_item(token, chat_id, item):
             "chat_id": chat_id,
             "text": caption,
             "parse_mode": "HTML",
-            "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+            "reply_markup": markup,
         },
     )
 
