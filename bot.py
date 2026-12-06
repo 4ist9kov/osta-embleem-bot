@@ -3,12 +3,12 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import requests
 from bs4 import BeautifulSoup
 
-SELLERS = {
+DEFAULT_SELLERS = {
     "erika2904": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=erika2904",
     "poiss123": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=poiss123",
     "Roobik": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=Roobik",
@@ -19,7 +19,9 @@ SELLERS = {
 KEYWORD = "embleem"
 SEEN_FILE = Path("seen.json")
 ITEMS_FILE = Path("items.json")
+SELLERS_FILE = Path("sellers.json")
 UPDATE_FILE = Path("update_offset.txt")
+STATE_FILE = Path("user_state.json")
 TIMEOUT = 40
 ID_RE = re.compile(r"(\d{6,})")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://(?:www\.)?osta\.ee/[^)]+?-?(\d{6,})\.html[^)]*)\)")
@@ -61,6 +63,17 @@ def save_items(items):
     save_json(ITEMS_FILE, items)
 
 
+def load_sellers():
+    data = load_json(SELLERS_FILE, DEFAULT_SELLERS)
+    if not isinstance(data, dict) or not data:
+        return dict(DEFAULT_SELLERS)
+    return data
+
+
+def save_sellers(sellers):
+    save_json(SELLERS_FILE, sellers)
+
+
 def load_offset():
     if not UPDATE_FILE.exists():
         return 0
@@ -72,6 +85,35 @@ def load_offset():
 
 def save_offset(offset):
     UPDATE_FILE.write_text(str(offset), encoding="utf-8")
+
+
+def load_state():
+    data = load_json(STATE_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def save_state(state):
+    save_json(STATE_FILE, state)
+
+
+def seller_url(username):
+    return (
+        "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D="
+        + quote(username, safe="")
+    )
+
+
+def normalize_username(value):
+    value = value.strip()
+    if not value:
+        return ""
+    if value.startswith("@"):
+        value = value[1:]
+    if "osta.ee" in value:
+        match = re.search(r"seller(?:%5D|\])=([^&#]+)", value, re.I)
+        if match:
+            value = match.group(1)
+    return value.strip()
 
 
 def parse_price(text):
@@ -167,16 +209,52 @@ def telegram_api(token, method, data=None):
     return payload
 
 
+def main_keyboard():
+    return {
+        "inline_keyboard": [
+            [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
+            [
+                {"text": "➕ Добавить продавца", "callback_data": "add_seller"},
+                {"text": "➖ Удалить продавца", "callback_data": "remove_seller"},
+            ],
+            [{"text": "👥 Мои продавцы", "callback_data": "sellers"}],
+            [{"text": "🔄 Обновить список", "callback_data": "refresh"}],
+        ]
+    }
+
+
 def send_main_menu(token, chat_id):
     text = (
         "🤖 <b>Osta Embleem Bot</b>\n\n"
-        "Следить за новыми эмблемами можно автоматически.\n"
-        "Ниже — список всех найденных сейчас объявлений."
+        "Здесь можно смотреть эмблемы и управлять продавцами.\n\n"
+        "Добавить нового продавца можно прямо здесь — просто напиши его имя."
+    )
+    telegram_api(
+        token,
+        "sendMessage",
+        {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "reply_markup": json.dumps(main_keyboard(), ensure_ascii=False),
+        },
+    )
+
+
+def send_sellers(token, chat_id, sellers):
+    names = "\n".join(
+        f"{i + 1}. <code>{esc(name)}</code>"
+        for i, name in enumerate(sorted(sellers))
+    )
+    text = (
+        f"👥 <b>Отслеживаемые продавцы: {len(sellers)}</b>\n\n"
+        f"{names}"
     )
     keyboard = {
         "inline_keyboard": [
-            [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
-            [{"text": "🔄 Обновить список", "callback_data": "refresh"}],
+            [{"text": "➕ Добавить", "callback_data": "add_seller"}],
+            [{"text": "➖ Удалить", "callback_data": "remove_seller"}],
+            [{"text": "🏠 Меню", "callback_data": "menu"}],
         ]
     }
     telegram_api(
@@ -187,6 +265,56 @@ def send_main_menu(token, chat_id):
             "text": text,
             "parse_mode": "HTML",
             "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+        },
+    )
+
+
+def send_add_prompt(token, chat_id):
+    text = (
+        "➕ <b>Добавление продавца</b>\n\n"
+        "Напиши username продавца Osta.ee.\n"
+        "Например:\n"
+        "<code>newuser123</code>\n\n"
+        "Можно также прислать ссылку на его страницу продавца."
+    )
+    telegram_api(
+        token,
+        "sendMessage",
+        {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "reply_markup": json.dumps(
+                {
+                    "inline_keyboard": [[
+                        {"text": "❌ Отмена", "callback_data": "menu"}
+                    ]]
+                },
+                ensure_ascii=False,
+            ),
+        },
+    )
+
+
+def send_remove_prompt(token, chat_id, sellers):
+    rows = []
+    for name in sorted(sellers):
+        rows.append([
+            {"text": f"❌ {name}", "callback_data": f"del:{name}"}
+        ])
+    rows.append([{"text": "🏠 Меню", "callback_data": "menu"}])
+
+    telegram_api(
+        token,
+        "sendMessage",
+        {
+            "chat_id": chat_id,
+            "text": "➖ <b>Выбери продавца, которого убрать:</b>",
+            "parse_mode": "HTML",
+            "reply_markup": json.dumps(
+                {"inline_keyboard": rows},
+                ensure_ascii=False,
+            ),
         },
     )
 
@@ -215,11 +343,11 @@ def send_item_card(token, chat_id, item, index, total):
         keyboard["inline_keyboard"].append(nav)
     keyboard["inline_keyboard"].append([
         {"text": "📋 К списку", "callback_data": "list:0"},
-        {"text": "🔄 Обновить", "callback_data": "refresh"},
+        {"text": "🏠 Меню", "callback_data": "menu"},
     ])
 
     if item.get("image"):
-        result = telegram_api(
+        telegram_api(
             token,
             "sendPhoto",
             {
@@ -230,9 +358,9 @@ def send_item_card(token, chat_id, item, index, total):
                 "reply_markup": json.dumps(keyboard, ensure_ascii=False),
             },
         )
-        return result
+        return
 
-    return telegram_api(
+    telegram_api(
         token,
         "sendMessage",
         {
@@ -276,14 +404,14 @@ def send_full_list(token, chat_id, items):
             "parse_mode": "HTML",
             "reply_markup": json.dumps(
                 {"inline_keyboard": [[
-                    {"text": "🔄 Обновить", "callback_data": "refresh"}
+                    {"text": "🔄 Обновить", "callback_data": "refresh"},
+                    {"text": "🏠 Меню", "callback_data": "menu"},
                 ]]},
                 ensure_ascii=False,
             ),
         },
     )
 
-    # Send cards one by one so every emblem has its own photo and controls.
     for index, item in enumerate(ordered):
         send_item_card(token, chat_id, item, index, len(ordered))
 
@@ -299,8 +427,9 @@ def answer_callback(token, callback_id):
         pass
 
 
-def process_updates(token, chat_id, items):
+def process_updates(token, chat_id, items, sellers):
     offset = load_offset()
+    state = load_state()
     response = telegram_api(
         token,
         "getUpdates",
@@ -322,28 +451,97 @@ def process_updates(token, chat_id, items):
             if incoming_chat != str(chat_id):
                 continue
 
-            text = (message.get("text") or "").strip().lower()
+            text_raw = (message.get("text") or "").strip()
+            text = text_raw.lower()
+
+            if state.get("mode") == "add_seller":
+                username = normalize_username(text_raw)
+                if username:
+                    sellers[username] = seller_url(username)
+                    save_sellers(sellers)
+                    state = {}
+                    save_state(state)
+                    telegram_api(
+                        token,
+                        "sendMessage",
+                        {
+                            "chat_id": chat_id,
+                            "text": (
+                                f"✅ Продавец <code>{esc(username)}</code> "
+                                "добавлен.\n\n"
+                                "Он будет проверяться при следующем запуске."
+                            ),
+                            "parse_mode": "HTML",
+                            "reply_markup": json.dumps(
+                                main_keyboard(), ensure_ascii=False
+                            ),
+                        },
+                    )
+                else:
+                    send_add_prompt(token, chat_id)
+                continue
+
             if text in {"/start", "/menu", "меню"}:
                 send_main_menu(token, chat_id)
             elif text in {"/list", "список"}:
                 send_full_list(token, chat_id, items)
+            elif text.startswith("/add "):
+                username = normalize_username(text_raw[5:])
+                if username:
+                    sellers[username] = seller_url(username)
+                    save_sellers(sellers)
+                    telegram_api(
+                        token,
+                        "sendMessage",
+                        {
+                            "chat_id": chat_id,
+                            "text": f"✅ Продавец <code>{esc(username)}</code> добавлен.",
+                            "parse_mode": "HTML",
+                            "reply_markup": json.dumps(
+                                main_keyboard(), ensure_ascii=False
+                            ),
+                        },
+                    )
+                else:
+                    send_add_prompt(token, chat_id)
+            elif text in {"/add", "добавить"}:
+                state = {"mode": "add_seller"}
+                save_state(state)
+                send_add_prompt(token, chat_id)
+            elif text in {"/sellers", "продавцы"}:
+                send_sellers(token, chat_id, sellers)
 
         callback = update.get("callback_query")
         if callback:
             incoming_chat = str(
                 callback.get("message", {}).get("chat", {}).get("id", "")
             )
+            answer_callback(token, callback["id"])
             if incoming_chat != str(chat_id):
-                answer_callback(token, callback["id"])
                 continue
 
             data = callback.get("data", "")
-            answer_callback(token, callback["id"])
 
             if data == "list:0":
                 send_full_list(token, chat_id, items)
             elif data == "refresh":
                 send_full_list(token, chat_id, items)
+            elif data == "menu":
+                send_main_menu(token, chat_id)
+            elif data == "sellers":
+                send_sellers(token, chat_id, sellers)
+            elif data == "add_seller":
+                state = {"mode": "add_seller"}
+                save_state(state)
+                send_add_prompt(token, chat_id)
+            elif data == "remove_seller":
+                send_remove_prompt(token, chat_id, sellers)
+            elif data.startswith("del:"):
+                username = data.split(":", 1)[1]
+                if username in sellers:
+                    del sellers[username]
+                    save_sellers(sellers)
+                send_sellers(token, chat_id, sellers)
             elif data.startswith("item:"):
                 try:
                     index = int(data.split(":", 1)[1])
@@ -379,6 +577,7 @@ def send_new_item(token, chat_id, item):
         "inline_keyboard": [
             [{"text": "🔗 Открыть на Osta.ee", "url": item["url"]}],
             [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
+            [{"text": "🏠 Меню", "callback_data": "menu"}],
         ]
     }
 
@@ -416,11 +615,12 @@ def main():
     if not token or not chat_id:
         sys.exit("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
 
+    sellers = load_sellers()
     seen = load_seen()
     all_items = {}
     failures = []
 
-    for seller, url in SELLERS.items():
+    for seller, url in sellers.items():
         try:
             seller_items = fetch_seller(seller, url)
             all_items.update(seller_items)
@@ -442,7 +642,7 @@ def main():
                 "All Osta.ee checks failed: " + "; ".join(failures)
             )
         print("No matching listings found.")
-        process_updates(token, chat_id, {})
+        process_updates(token, chat_id, {}, sellers)
         return
 
     new_items = [
@@ -457,13 +657,13 @@ def main():
     seen.update(all_items.keys())
     save_seen(seen)
 
-    # Handle /start, /list and button presses on every run.
-    process_updates(token, chat_id, all_items)
+    process_updates(token, chat_id, all_items, sellers)
 
     if failures:
         print("Some seller pages failed: " + "; ".join(failures))
 
     print(
+        f"Tracked sellers: {len(sellers)}; "
         f"Found {len(all_items)} matching listings; "
         f"new: {len(new_items)}"
     )
