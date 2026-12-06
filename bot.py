@@ -17,6 +17,12 @@ DEFAULT_SELLERS = {
 }
 
 KEYWORD = "embleem"
+EXCLUDED_TERMS = [
+    "vene", "venemaa", "vene armee", "venemerevägi", "vene sõjavägi",
+    "nõukogu", "nõukogude", "nsvl", "ussr", "soviet",
+    "россия", "россий", "ссср", "советский", "советская", "советские",
+]
+
 
 # Site-wide search terms for Estonian military insignia.
 SITE_SEARCH_TERMS = [
@@ -196,7 +202,10 @@ def parse_reader(markdown, seller):
         url = match.group(2)
         item_id = match.group(3)
 
-        if KEYWORD not in title.lower():
+        lower_title = title.lower()
+        if KEYWORD not in lower_title:
+            continue
+        if any(term in lower_title for term in EXCLUDED_TERMS):
             continue
 
         block = "\n".join(lines[i:i + 8])
@@ -254,6 +263,8 @@ def parse_search_results(markdown):
         has_embleem = "embleem" in lower
         has_military = any(word in lower for word in MILITARY_KEYWORDS)
         if not (has_embleem and has_military):
+            continue
+        if any(term in lower for term in EXCLUDED_TERMS):
             continue
 
         block = "\n".join(lines[i:i + 8])
@@ -342,6 +353,7 @@ def main_keyboard():
     return {
         "inline_keyboard": [
             [{"text": "📋 Список эмблем", "callback_data": "list:0"}],
+            [{"text": "🔎 Поиск по всему Osta.ee", "callback_data": "site_search"}],
             [
                 {"text": "➕ Добавить продавца", "callback_data": "add_seller"},
                 {"text": "➖ Удалить продавца", "callback_data": "remove_seller"},
@@ -653,6 +665,59 @@ def process_updates(token, chat_id, items, sellers):
 
             if data == "list:0":
                 send_full_list(token, chat_id, items)
+            elif data == "site_search":
+                try:
+                    site_items, site_failures = fetch_site_searches()
+                    if site_items:
+                        send_full_list(token, chat_id, site_items)
+                    elif site_failures:
+                        telegram_api(
+                            token,
+                            "sendMessage",
+                            {
+                                "chat_id": chat_id,
+                                "text": "⚠️ Не удалось выполнить поиск по всему Osta.ee. Попробуй ещё раз.",
+                                "reply_markup": json.dumps(
+                                    {"inline_keyboard": [[
+                                        {"text": "🔄 Повторить", "callback_data": "site_search"},
+                                        {"text": "🏠 Меню", "callback_data": "menu"},
+                                    ]]},
+                                    ensure_ascii=False,
+                                ),
+                            },
+                        )
+                    else:
+                        telegram_api(
+                            token,
+                            "sendMessage",
+                            {
+                                "chat_id": chat_id,
+                                "text": "🔎 По заданным условиям сейчас ничего не найдено.",
+                                "reply_markup": json.dumps(
+                                    {"inline_keyboard": [[
+                                        {"text": "🔄 Повторить", "callback_data": "site_search"},
+                                        {"text": "🏠 Меню", "callback_data": "menu"},
+                                    ]]},
+                                    ensure_ascii=False,
+                                ),
+                            },
+                        )
+                except Exception:
+                    telegram_api(
+                        token,
+                        "sendMessage",
+                        {
+                            "chat_id": chat_id,
+                            "text": "⚠️ Поиск по всему Osta.ee временно недоступен. Попробуй позже.",
+                            "reply_markup": json.dumps(
+                                {"inline_keyboard": [[
+                                    {"text": "🔄 Повторить", "callback_data": "site_search"},
+                                    {"text": "🏠 Меню", "callback_data": "menu"},
+                                ]]},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    )
             elif data == "refresh":
                 send_full_list(token, chat_id, items)
             elif data == "menu":
@@ -758,9 +823,6 @@ def main():
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
 
-    site_items, site_failures = fetch_site_searches()
-    all_items.update(site_items)
-    failures.extend("site:" + item for item in site_failures)
 
     cached_items = load_items()
 
