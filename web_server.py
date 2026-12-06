@@ -125,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             items = list(load_items().values())
             sellers = load_sellers()
             for item in items:
+                item["image"] = None
                 item["image_proxy"] = "/api/image?id=" + item.get("id", "")
 
             # Current sale type is important for the filters.
@@ -149,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             try:
+                item["image"] = None
                 enrich_item_image(item)
                 image = download_image(item)
                 if not image:
