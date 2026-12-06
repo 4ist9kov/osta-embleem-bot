@@ -53,7 +53,7 @@ function openDetail(item){
   : '<div class="detail-placeholder">🇪🇪</div>';
   c.innerHTML=image+
     '<div class="detail-title">'+escapeHtml(item.title)+'</div>'+
-    '<div class="detail-price">'+escapeHtml(item.price)+'</div>'+
+    '<div class="detail-price">'+(item.sale_type==="Аукцион"?"🔨 ":"💰 ")+escapeHtml(item.price)+'</div>'+
     '<div class="detail-row"><span class="detail-label">Продавец</span><strong>'+escapeHtml(item.seller)+'</strong></div>'+
     '<div class="detail-row"><span class="detail-label">Тип</span><strong>'+saleBadge(item.sale_type)+'</strong></div>'+
     '<div class="detail-row"><span class="detail-label">Лот</span><strong>'+escapeHtml(item.id)+'</strong></div>'+
