@@ -420,28 +420,27 @@ def fetch_site_searches():
 def detect_sale_type(markdown):
     text = re.sub(r"\s+", " ", (markdown or "")).lower()
 
-    # Osta.ee auction: these are the strongest, page-level indicators.
-    auction_controls = [
+    auction_signals = [
         "tee pakkumine oksjonil",
+        "tee pakkumine",
         "sinu pakkumine",
-    ]
-    auction_state = [
+        "oksjon",
         "hetke hind",
         "pikenev lõpp",
         "viimati pakkus",
         "pakkumise samm",
     ]
 
-    # A visible bidding control always wins, even when OstaKohe is also present.
-    if any(signal in text for signal in auction_controls):
+    fixed_signals = [
+        "buynow",
+        "osta kohe",
+        "ostakohe",
+    ]
+
+    if any(signal in text for signal in auction_signals):
         return "Аукцион"
 
-    # A page with several live-auction fields is also an auction.
-    if text.count("hetke hind") and any(signal in text for signal in auction_state[1:]):
-        return "Аукцион"
-
-    # Fixed-price sale: OstaKohe / Osta kohe without auction controls.
-    if "ostakohe" in text or "osta kohe" in text:
+    if any(signal in text for signal in fixed_signals):
         return "Без аукциона"
 
     return "Не удалось определить"
