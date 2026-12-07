@@ -63,6 +63,12 @@ SITE_SEARCH_TERMS = [
     "sõdur",
     "siil",
     "ekv",
+    "rinnamärk",
+    "rinnamärgid",
+    "mütsimärk",
+    "mütsimärgid",
+    "käisemärk",
+    "käisemärgid",
 ]
 
 MILITARY_KEYWORDS = [
@@ -89,6 +95,12 @@ MILITARY_KEYWORDS = [
     "sõdur",
     "ekv",
     "kaitse",
+    "rinnamärk",
+    "rinnamärgi",
+    "mütsimärk",
+    "mütsimärgi",
+    "käisemärk",
+    "käisemärgi",
 ]
 
 SEEN_FILE = Path("seen.json")
