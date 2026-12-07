@@ -200,6 +200,17 @@ def parse_price(text):
     return value.replace(",", ".") + " €"
 
 
+def parse_listing_price(markdown, title_start, block_start, block_end):
+    region = markdown[block_start:block_end]
+    title_offset = max(0, title_start - block_start)
+    matches = list(PRICE_RE.finditer(region))
+    if not matches:
+        return "Не указана"
+    best = min(matches, key=lambda m: abs(m.start() - title_offset))
+    value = best.group(1) or best.group(2)
+    return value.replace(",", ".") + " €"
+
+
 def fetch_reader(url):
     global _reader_last_request
 
@@ -300,7 +311,12 @@ def parse_reader(markdown, seller):
         block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
         block = markdown[block_start:block_end]
-        price = parse_price(block)
+        price = parse_listing_price(
+            markdown,
+            match.start(),
+            block_start,
+            block_end,
+        )
 
         # The main image is immediately before this listing title.
         image_start = block_start
@@ -362,16 +378,7 @@ def parse_search_results(markdown):
 
         has_embleem = is_emblem_title(title)
         has_military = any(word in lower for word in MILITARY_KEYWORDS)
-        # Exact "embleem" titles are enough by themselves. Generic badge
-        # terms (rinnamärk/mütsimärk) need military context in site search.
-        generic_badge = any(
-            term in lower
-            for term in ("rinnamärk", "rinnamärgid", "mütsimärk", "mütsimärgid",
-                         "käisemärk", "käisemärgid")
-        )
         if not has_embleem:
-            continue
-        if generic_badge and not has_military:
             continue
         if any(term in lower for term in EXCLUDED_TERMS):
             continue
@@ -379,7 +386,12 @@ def parse_search_results(markdown):
         block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
         block = markdown[block_start:block_end]
-        price = parse_price(block)
+        price = parse_listing_price(
+            markdown,
+            match.start(),
+            block_start,
+            block_end,
+        )
 
         image_start = block_start
         image_region = markdown[image_start:match.start()]
@@ -417,11 +429,23 @@ def parse_search_results(markdown):
     return result
 def extract_seller_from_block(block):
     match = re.search(
-        r"(?:Müüja|Seller|Продавец)\s*[:|]\s*([A-Za-z0-9_.-]+)",
-        block,
+        r"(?:Müüja|Seller|Продавец)\s*[:|]\s*([^\n|\r]+)",
+        block or "",
         re.I,
     )
-    return match.group(1) if match else None
+    if not match:
+        return None
+    value = re.sub(r"\s+", " ", match.group(1)).strip()
+    value = re.sub(r"[\[\]()*]+", "", value).strip()
+    return value or None
+
+
+def fetch_supplemental_emblems():
+    try:
+        return search_site("embleem")
+    except Exception as exc:
+        print(f"supplemental:embleem: ERROR {exc}")
+        return {}
 
 
 def fetch_site_searches():
