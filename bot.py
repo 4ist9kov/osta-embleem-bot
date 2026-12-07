@@ -447,9 +447,11 @@ def detect_sale_type(markdown):
 
 def parse_end_time(markdown):
     relative = re.search(
-        r"(?:Lõpuni|Ends in)\s*[:|]?\s*(?:(\d+)\s*(?:päeva|päev|d)\s*)?"
+        r"(?:Lõpuni(?:\s+aega)?|Ends in)\s*[:|]?\s*"
+        r"(?:(\d+)\s*(?:päeva|päev|d)\s*)?"
         r"(?:(\d+)\s*(?:tundi|tund|h)\s*)?"
-        r"(?:(\d+)\s*(?:minutit|minut|m)\s*)?",
+        r"(?:(\d+)\s*(?:minutit|minut|m)\s*)?"
+        r"(?:(\d+)\s*(?:sekundit|sekund|s)\s*)?",
         markdown or "",
         re.I,
     )
@@ -458,7 +460,14 @@ def parse_end_time(markdown):
             days = int(relative.group(1) or 0)
             hours = int(relative.group(2) or 0)
             minutes = int(relative.group(3) or 0)
-            return int(time.time()) + days * 86400 + hours * 3600 + minutes * 60
+            seconds = int(relative.group(4) or 0)
+            return (
+                int(time.time())
+                + days * 86400
+                + hours * 3600
+                + minutes * 60
+                + seconds
+            )
         except ValueError:
             pass
 
