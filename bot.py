@@ -200,15 +200,16 @@ def parse_price(text):
     return value.replace(",", ".") + " €"
 
 
-def parse_listing_price(markdown, title_start, block_start, block_end):
-    region = markdown[block_start:block_end]
-    title_offset = max(0, title_start - block_start)
-    matches = list(PRICE_RE.finditer(region))
-    if not matches:
+def parse_listing_price(markdown, title_start, block_end):
+    # Price is rendered below the current listing title. Never inspect text
+    # before the title, because that belongs to the previous card.
+    region = markdown[title_start:block_end]
+    match = PRICE_RE.search(region or "")
+    if not match:
         return "Не указана"
-    best = min(matches, key=lambda m: abs(m.start() - title_offset))
-    value = best.group(1) or best.group(2)
+    value = match.group(1) or match.group(2)
     return value.replace(",", ".") + " €"
+
 
 
 def fetch_reader(url):
@@ -314,7 +315,6 @@ def parse_reader(markdown, seller):
         price = parse_listing_price(
             markdown,
             match.start(),
-            block_start,
             block_end,
         )
 
@@ -428,6 +428,15 @@ def parse_search_results(markdown):
 
     return result
 def extract_seller_from_block(block):
+    text = re.sub(r"\s+", " ", block or "").strip()
+
+    # Search result cards can render the seller name without a stable label.
+    # Prefer the known seller list so supplemental discovery can map listings
+    # back to the user's tracked sellers.
+    for seller_name in load_sellers().keys():
+        if seller_name.casefold() in text.casefold():
+            return seller_name
+
     match = re.search(
         r"(?:Müüja|Seller|Продавец)\s*[:|]\s*([^\n|\r]+)",
         block or "",
@@ -435,14 +444,19 @@ def extract_seller_from_block(block):
     )
     if not match:
         return None
+
     value = re.sub(r"\s+", " ", match.group(1)).strip()
     value = re.sub(r"[\[\]()*]+", "", value).strip()
     return value or None
 
 
+
+
 def fetch_supplemental_emblems():
     try:
-        return search_site("embleem")
+        items = search_site("embleem")
+        print(f"supplemental:embleem: {len(items)} listings")
+        return items
     except Exception as exc:
         print(f"supplemental:embleem: ERROR {exc}")
         return {}
