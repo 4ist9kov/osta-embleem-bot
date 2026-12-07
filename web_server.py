@@ -8,12 +8,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from bot import (
+    fetch_seller,
     enrich_item_sale_type,
     load_items,
     load_sellers,
     save_sellers,
     seller_url,
     save_items,
+    load_seen,
+    save_seen,
     load_reminders,
     add_reminder,
     remove_reminder,
@@ -130,13 +133,27 @@ class Handler(BaseHTTPRequestHandler):
 
             # All listing metadata is already parsed from the seller/search
             # page. Opening the Mini App must not trigger one Jina request per item.
+            changed = False
             for item in items:
+                if not item.get("sale_type") or (
+                    item.get("sale_type") == "Аукцион"
+                    and not item.get("ends_at")
+                ):
+                    try:
+                        enrich_item_sale_type(item)
+                        changed = True
+                    except Exception:
+                        pass
+
                 item["image_proxy"] = (
                     "/api/image?id="
                     + item.get("id", "")
                     + "&v="
                     + str(item.get("id", ""))
                 )
+
+            if changed:
+                save_items({item["id"]: item for item in items})
 
             self.send_json({
                 "items": items,
@@ -214,9 +231,28 @@ class Handler(BaseHTTPRequestHandler):
 
             if parsed.path == "/api/sellers/add":
                 seller = normalize_seller(payload.get("seller"))
-                sellers[seller] = seller_url(seller)
+                url = seller_url(seller)
+
+                seller_items = fetch_seller(seller, url)
+
+                sellers[seller] = url
                 save_sellers(sellers)
-                self.send_json({"ok": True, "sellers": sorted(sellers)})
+
+                items = load_items()
+                items.update(seller_items)
+                save_items(items)
+
+                # Existing listings from a newly added seller are baseline,
+                # not new alerts.
+                seen = load_seen()
+                seen.update(seller_items.keys())
+                save_seen(seen)
+
+                self.send_json({
+                    "ok": True,
+                    "sellers": sorted(sellers),
+                    "found": len(seller_items),
+                })
                 return
 
             if parsed.path == "/api/sellers/remove":
