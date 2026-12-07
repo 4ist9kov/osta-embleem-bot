@@ -5,6 +5,7 @@ import time
 from datetime import datetime, timezone
 
 from bot import (
+    fetch_supplemental_emblems,
     fetch_seller,
     load_items,
     load_seen,
@@ -60,6 +61,17 @@ def check_sellers(token, chat_id):
         except Exception as exc:
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
+
+    try:
+        supplemental = fetch_supplemental_emblems()
+        tracked_names = {str(name).casefold(): name for name in sellers}
+        for item_id, item in supplemental.items():
+            seller = str(item.get("seller", "")).casefold()
+            if seller in tracked_names and item_id not in all_items:
+                item["seller"] = tracked_names[seller]
+                all_items[item_id] = item
+    except Exception as exc:
+        print("Supplemental emblem discovery failed:", exc)
 
     cached_items = load_items()
 
