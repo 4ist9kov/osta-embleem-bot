@@ -133,27 +133,13 @@ class Handler(BaseHTTPRequestHandler):
 
             # All listing metadata is already parsed from the seller/search
             # page. Opening the Mini App must not trigger one Jina request per item.
-            changed = False
             for item in items:
-                if not item.get("sale_type") or (
-                    item.get("sale_type") == "Аукцион"
-                    and not item.get("ends_at")
-                ):
-                    try:
-                        enrich_item_sale_type(item)
-                        changed = True
-                    except Exception:
-                        pass
-
                 item["image_proxy"] = (
                     "/api/image?id="
                     + item.get("id", "")
                     + "&v="
                     + str(item.get("id", ""))
                 )
-
-            if changed:
-                save_items({item["id"]: item for item in items})
 
             self.send_json({
                 "items": items,
