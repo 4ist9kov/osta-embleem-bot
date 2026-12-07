@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 
 from bot import (
-    fetch_supplemental_emblems,
+    enrich_item_sale_type,
     fetch_seller,
     load_items,
     load_seen,
@@ -64,57 +64,24 @@ def check_sellers(token, chat_id):
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
 
-    global supplemental_last_run
-    now = time.time()
-
-    if now - supplemental_last_run >= SUPPLEMENTAL_INTERVAL:
-        try:
-            supplemental = fetch_supplemental_emblems()
-            tracked_names = {str(name).casefold(): name for name in sellers}
-            added_supplemental = 0
-
-            for item_id, item in supplemental.items():
-                seller = str(item.get("seller", "")).casefold()
-                if seller in tracked_names and item_id not in all_items:
-                    item["seller"] = tracked_names[seller]
-                    all_items[item_id] = item
-                    added_supplemental += 1
-
-            print(
-                "supplemental: matched tracked sellers",
-                added_supplemental,
-            )
-        except Exception as exc:
-            print("Supplemental emblem discovery failed:", exc)
-
-        supplemental_last_run = now
-
     cached_items = load_items()
-
-    if all_items:
-        # Keep already known metadata when a seller-page refresh temporarily
-        # omits it. This prevents losing a good photo or sale classification.
-        for item_id, item in all_items.items():
-            previous = cached_items.get(item_id, {})
-            if not item.get("image") and previous.get("image"):
-                item["image"] = previous["image"]
-            if (
-                previous.get("sale_type")
-                and previous.get("sale_type_version") == 2
-                and not item.get("sale_type")
-            ):
-                item["sale_type"] = previous["sale_type"]
-                item["sale_type_version"] = 2
-
-        # Sale type and end time now come from the seller-page block.
-        save_items(all_items)
-    elif cached_items:
-        all_items = cached_items
-
-    if not all_items:
-        if failures:
-            print("No seller data available:", "; ".join(failures))
-        return
+    failed_names = {failure.split(": ", 1)[0] for failure in failures}
+    for item_id, previous in cached_items.items():
+        if previous.get("seller") in failed_names:
+            all_items.setdefault(item_id, previous)
+    for item_id, item in all_items.items():
+        previous = cached_items.get(item_id, {})
+        if previous.get("detail_checked_at"):
+            for key in ("sale_type", "ends_at", "detail_checked_at"):
+                item[key] = previous.get(key)
+        if not item.get("image"):
+            item["image"] = previous.get("image")
+    # Limit detail requests to avoid exhausting Reader quota.
+    pending = sorted(all_items.values(), key=lambda item: item.get("detail_checked_at") or 0)
+    for item in pending[:3]:
+        if time.time() - (item.get("detail_checked_at") or 0) >= 300:
+            enrich_item_sale_type(item)
+    save_items(all_items)
 
     new_items = [
         item for item_id, item in all_items.items()
