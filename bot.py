@@ -282,75 +282,24 @@ def is_emblem_title(title):
 
 
 def parse_reader(markdown, seller):
-    matches = list(LINK_RE.finditer(markdown))
-
-    if not matches:
-        raw_links = re.findall(
-            r"https?://(?:www\.)?osta\.ee/[^\s)<>]+?(\d{6,})(?:\.html)?",
-            markdown,
-            re.I,
-        )
-        for item_id in raw_links:
-            print("Bare Osta listing found:", item_id, seller)
-
+    # Split on ALL product headings before filtering, never on emblem headings only.
+    headings = list(re.finditer(r"(?m)^### \[([^\n]+?)\]\((https?://(?:www\.)?osta\.ee/[^)\s]+?-(\d+)\.html)\)\s*$", markdown))
+    images = {}
+    for m in re.finditer(r"!\[[^\n]*?\]\((https?://img-osta\.ee/[^)\s]+)\)\]\((https?://(?:www\.)?osta\.ee/[^)\s]+?-(\d+)\.html)\)", markdown):
+        images[m.group(3)] = m.group(1)
     result = {}
-
-    for index, match in enumerate(matches):
-        title = re.sub(r"\s+", " ", match.group(1)).strip()
-        url = match.group(2)
-        item_id = match.group(3)
-
-        lower_title = title.casefold()
-        if not is_emblem_title(title):
+    for i, m in enumerate(headings):
+        title, url, item_id = m.groups()
+        if not is_emblem_title(title) or any(t in title.casefold() for t in EXCLUDED_TERMS):
             continue
-        if any(term in lower_title for term in EXCLUDED_TERMS):
+        block = markdown[m.end():headings[i+1].start() if i+1 < len(headings) else len(markdown)]
+        block = re.split(r"(?m)^\s*\*\s+\[!\[", block, maxsplit=1)[0]
+        if re.search(r"(?m)^\s*Lõppenud\s*$", block):
             continue
-
-        # Osta renders important listing data before the title link.
-        # The complete card is the region after the previous listing title
-        # and before the next listing title.
-        block_start = matches[index - 1].end() if index > 0 else 0
-        block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[block_start:block_end]
-        price = parse_listing_price(
-            markdown,
-            match.start(),
-            block_end,
-        )
-
-        # The main image is immediately before this listing title.
-        image_start = block_start
-        image_region = markdown[image_start:match.start()]
-
-        image_matches = re.findall(
-            r"https?://img-osta\.ee/[^\s)\\]+",
-            image_region,
-            re.I,
-        )
-
-        image = None
-        if image_matches:
-            image = image_matches[-1].rstrip(".,")
-        else:
-            markdown_images = re.findall(
-                r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
-                image_region,
-            )
-            if markdown_images:
-                image = markdown_images[-1].rstrip(".,)")
-
-        result[item_id] = {
-            "id": item_id,
-            "title": title,
-            "seller": seller,
-            "price": price,
-            "url": url,
-            "image": image,
-            "sale_type": detect_sale_type(block),
-            "ends_at": parse_end_time(block),
-            "sale_type_version": SALE_TYPE_VERSION,
-        }
-
+        price = re.search(r"(?m)^\s*(\d+(?:[.,]\d{1,2})?)\s*(?:€|EUR)(?=\s|$)", block)
+        result[item_id] = dict(id=item_id, title=title, seller=seller, url=url,
+            image=images.get(item_id), price=price.group(1).replace(",", ".")+" €" if price else "Не указана",
+            sale_type="Не удалось определить", ends_at=None, sale_type_version=3)
     return result
 
 
@@ -367,66 +316,10 @@ def search_site(term):
 
 
 def parse_search_results(markdown):
-    matches = list(LINK_RE.finditer(markdown))
-    result = {}
+    items = parse_reader(markdown, "Osta.ee")
+    return items
 
-    for index, match in enumerate(matches):
-        title = re.sub(r"\s+", " ", match.group(1)).strip()
-        url = match.group(2)
-        item_id = match.group(3)
-        lower = title.casefold()
 
-        has_embleem = is_emblem_title(title)
-        has_military = any(word in lower for word in MILITARY_KEYWORDS)
-        if not has_embleem:
-            continue
-        if any(term in lower for term in EXCLUDED_TERMS):
-            continue
-
-        block_start = matches[index - 1].end() if index > 0 else 0
-        block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[block_start:block_end]
-        price = parse_listing_price(
-            markdown,
-            match.start(),
-            block_start,
-            block_end,
-        )
-
-        image_start = block_start
-        image_region = markdown[image_start:match.start()]
-
-        image_matches = re.findall(
-            r"https?://img-osta\.ee/[^\s)\\]+",
-            image_region,
-            re.I,
-        )
-
-        image = None
-        if image_matches:
-            image = image_matches[-1].rstrip(".,")
-        else:
-            markdown_images = re.findall(
-                r"!\[[^\]]*\]\((https?://[^)\s]+)\)",
-                image_region,
-            )
-            if markdown_images:
-                image = markdown_images[-1].rstrip(".,)")
-
-        result[item_id] = {
-            "id": item_id,
-            "title": title,
-            "seller": extract_seller_from_block(block) or "Osta.ee",
-            "price": price,
-            "url": url,
-            "image": image,
-            "sale_type": detect_sale_type(block),
-            "ends_at": parse_end_time(block),
-            "sale_type_version": SALE_TYPE_VERSION,
-            "source": "site",
-        }
-
-    return result
 def extract_seller_from_block(block):
     text = re.sub(r"\s+", " ", block or "").strip()
 
@@ -569,19 +462,38 @@ def parse_end_time(markdown):
 def enrich_item_sale_type(item):
     try:
         markdown = fetch_reader(item["url"])
-        item["sale_type"] = detect_sale_type(markdown)
-        item["ends_at"] = parse_end_time(markdown)
-        item["sale_type_version"] = SALE_TYPE_VERSION
+        if "Warning: Target URL returned error" in markdown:
+            raise RuntimeError("Target page unavailable")
+        # Only the main listing, not navigation or recommended products.
+        heading = re.search(r"(?m)^# " + re.escape(item["title"]) + r"\s*$", markdown)
+        if not heading:
+            raise RuntimeError("Listing title not verified")
+        block = markdown[heading.end():]
+        price = re.search(r"(?im)^\|\s*Hetke hind:\s*\|\s*(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|€)\s*\|", block)
+        if price:
+            item["sale_type"] = "Аукцион"
+        else:
+            price = re.search(r"(?im)^\|\s*Hind:\s*\|\s*(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|€)\s*\|", block)
+            if price and re.search(r"(?im)^\s*OstaKohe\s*$", block):
+                item["sale_type"] = "Без аукциона"
+            else:
+                return item
+        item["price"] = price.group(1).replace(",", ".") + " €"
+        end = re.search(r"Lõpuaeg:\s*(?:\w+\s+)?(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}:\d{2})", block)
+        if end:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            item["ends_at"] = int(datetime.strptime(end.group(1), "%d.%m.%Y %H:%M:%S").replace(tzinfo=ZoneInfo("Europe/Tallinn")).timestamp())
+        item["detail_checked_at"] = time.time()
     except Exception as exc:
         print("Listing detail fetch failed:", item.get("id"), exc)
-        item["sale_type"] = "Не удалось определить"
-        item["ends_at"] = None
-        item["sale_type_version"] = SALE_TYPE_VERSION
     return item
 
 
 def fetch_seller(seller, url):
     markdown = fetch_reader(url)
+    if "Warning: Target URL returned error" in markdown:
+        raise RuntimeError("Seller page unavailable")
     items = parse_reader(markdown, seller)
 
     if not items:
