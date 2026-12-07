@@ -22,7 +22,17 @@ DEFAULT_SELLERS = {
     "aivarmägi": "https://www.osta.ee/?fuseaction=listing.seller&q%5Bseller%5D=aivarmägi",
 }
 
-KEYWORD = "embleem"
+TITLE_EMBLEM_TERMS = (
+    "embleem",
+    "käiseembleem",
+    "rinnaembleem",
+    "rinnamärk",
+    "rinnamärgid",
+    "mütsimärk",
+    "mütsimärgid",
+    "käisemärk",
+    "käisemärgid",
+)
 EXCLUDED_TERMS = [
     "vene", "venemaa", "vene armee", "venemerevägi", "vene sõjavägi",
     "nõukogu", "nõukogude", "nsvl", "ussr", "soviet",
@@ -258,6 +268,11 @@ def fetch_reader(url):
     raise last_error or RuntimeError("Jina Reader request failed")
 
 
+def is_emblem_title(title):
+    text = re.sub(r"\s+", " ", title or "").casefold()
+    return any(term in text for term in TITLE_EMBLEM_TERMS)
+
+
 def parse_reader(markdown, seller):
     matches = list(LINK_RE.finditer(markdown))
 
@@ -277,8 +292,8 @@ def parse_reader(markdown, seller):
         url = match.group(2)
         item_id = match.group(3)
 
-        lower_title = title.lower()
-        if KEYWORD not in lower_title:
+        lower_title = title.casefold()
+        if not is_emblem_title(title):
             continue
         if any(term in lower_title for term in EXCLUDED_TERMS):
             continue
@@ -347,11 +362,20 @@ def parse_search_results(markdown):
         title = re.sub(r"\s+", " ", match.group(1)).strip()
         url = match.group(2)
         item_id = match.group(3)
-        lower = title.lower()
+        lower = title.casefold()
 
-        has_embleem = "embleem" in lower
+        has_embleem = is_emblem_title(title)
         has_military = any(word in lower for word in MILITARY_KEYWORDS)
-        if not (has_embleem and has_military):
+        # Exact "embleem" titles are enough by themselves. Generic badge
+        # terms (rinnamärk/mütsimärk) need military context in site search.
+        generic_badge = any(
+            term in lower
+            for term in ("rinnamärk", "rinnamärgid", "mütsimärk", "mütsimärgid",
+                         "käisemärk", "käisemärgid")
+        )
+        if not has_embleem:
+            continue
+        if generic_badge and not has_military:
             continue
         if any(term in lower for term in EXCLUDED_TERMS):
             continue
@@ -524,7 +548,7 @@ def fetch_seller(seller, url):
         lowered = markdown.lower()
         if "osta.ee" not in lowered:
             raise RuntimeError("Reader returned unexpected content")
-        if KEYWORD not in lowered:
+        if not any(term in lowered for term in TITLE_EMBLEM_TERMS):
             return {}
 
     return items
