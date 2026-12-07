@@ -20,6 +20,8 @@ from bot import (
 from web_server import start_web_server
 
 POLL_SECONDS = 60
+SUPPLEMENTAL_INTERVAL = 300
+supplemental_last_run = 0
 WEB_APP_URL = os.environ.get(
     "WEB_APP_URL",
     "https://osta-embleem-monitor-4ist9kov.fly.dev/",
@@ -62,16 +64,30 @@ def check_sellers(token, chat_id):
             failures.append(f"{seller}: {exc}")
             print(f"{seller}: ERROR {exc}")
 
-    try:
-        supplemental = fetch_supplemental_emblems()
-        tracked_names = {str(name).casefold(): name for name in sellers}
-        for item_id, item in supplemental.items():
-            seller = str(item.get("seller", "")).casefold()
-            if seller in tracked_names and item_id not in all_items:
-                item["seller"] = tracked_names[seller]
-                all_items[item_id] = item
-    except Exception as exc:
-        print("Supplemental emblem discovery failed:", exc)
+    global supplemental_last_run
+    now = time.time()
+
+    if now - supplemental_last_run >= SUPPLEMENTAL_INTERVAL:
+        try:
+            supplemental = fetch_supplemental_emblems()
+            tracked_names = {str(name).casefold(): name for name in sellers}
+            added_supplemental = 0
+
+            for item_id, item in supplemental.items():
+                seller = str(item.get("seller", "")).casefold()
+                if seller in tracked_names and item_id not in all_items:
+                    item["seller"] = tracked_names[seller]
+                    all_items[item_id] = item
+                    added_supplemental += 1
+
+            print(
+                "supplemental: matched tracked sellers",
+                added_supplemental,
+            )
+        except Exception as exc:
+            print("Supplemental emblem discovery failed:", exc)
+
+        supplemental_last_run = now
 
     cached_items = load_items()
 
