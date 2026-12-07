@@ -26,13 +26,9 @@ TITLE_EMBLEM_TERMS = (
     "embleem",
     "käiseembleem",
     "rinnaembleem",
-    "rinnamärk",
-    "rinnamärgid",
-    "mütsimärk",
-    "mütsimärgid",
-    "käisemärk",
-    "käisemärgid",
 )
+
+
 EXCLUDED_TERMS = [
     "vene", "venemaa", "vene armee", "venemerevägi", "vene sõjavägi",
     "nõukogu", "nõukogude", "nsvl", "ussr", "soviet",
@@ -63,12 +59,6 @@ SITE_SEARCH_TERMS = [
     "sõdur",
     "siil",
     "ekv",
-    "rinnamärk",
-    "rinnamärgid",
-    "mütsimärk",
-    "mütsimärgid",
-    "käisemärk",
-    "käisemärgid",
 ]
 
 MILITARY_KEYWORDS = [
@@ -95,12 +85,6 @@ MILITARY_KEYWORDS = [
     "sõdur",
     "ekv",
     "kaitse",
-    "rinnamärk",
-    "rinnamärgi",
-    "mütsimärk",
-    "mütsimärgi",
-    "käisemärk",
-    "käisemärgi",
 ]
 
 SEEN_FILE = Path("seen.json")
@@ -454,17 +438,22 @@ def fetch_site_searches():
     return result, failures
 
 def detect_sale_type(markdown):
-    text = re.sub(r"\s+", " ", (markdown or "")).lower()
+    text = re.sub(r"\s+", " ", (markdown or "")).casefold()
 
     auction_signals = [
         "tee pakkumine oksjonil",
         "tee pakkumine",
-        "sinu pakkumine",
+        "oksjonil",
         "oksjon",
+        "sinu pakkumine",
+        "pakkumise samm",
+        "pakkumisi",
+        "pakkumine",
+        "alghind",
         "hetke hind",
         "pikenev lõpp",
         "viimati pakkus",
-        "pakkumise samm",
+        "🔨",
     ]
 
     fixed_signals = [
@@ -473,6 +462,7 @@ def detect_sale_type(markdown):
         "ostakohe",
     ]
 
+    # Any active bidding indicator wins.
     if any(signal in text for signal in auction_signals):
         return "Аукцион"
 
