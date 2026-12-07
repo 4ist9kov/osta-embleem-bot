@@ -300,11 +300,7 @@ def parse_reader(markdown, seller):
         block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
         block = markdown[block_start:block_end]
-
-        # Price belongs to the current card after its title. Parsing from
-        # match.start() prevents a price from a previous listing leaking in.
-        price_region = markdown[match.start():block_end]
-        price = parse_price(price_region)
+        price = parse_price(block)
 
         # The main image is immediately before this listing title.
         image_start = block_start
@@ -383,10 +379,7 @@ def parse_search_results(markdown):
         block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
         block = markdown[block_start:block_end]
-
-        # Current listing price is after the current title.
-        price_region = markdown[match.start():block_end]
-        price = parse_price(price_region)
+        price = parse_price(block)
 
         image_start = block_start
         image_region = markdown[image_start:match.start()]
