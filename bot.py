@@ -283,15 +283,16 @@ def parse_reader(markdown, seller):
         if any(term in lower_title for term in EXCLUDED_TERMS):
             continue
 
-        # The price/details belong to the current listing block.
+        # Osta renders important listing data before the title link.
+        # The complete card is the region after the previous listing title
+        # and before the next listing title.
+        block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[match.start():block_end]
+        block = markdown[block_start:block_end]
         price = parse_price(block)
 
-        # On the seller listing page, the main image is rendered BEFORE the
-        # title link. Therefore the image for this listing is in the region
-        # after the previous title and immediately before this title.
-        image_start = matches[index - 1].end() if index > 0 else 0
+        # The main image is immediately before this listing title.
+        image_start = block_start
         image_region = markdown[image_start:match.start()]
 
         image_matches = re.findall(
@@ -355,11 +356,12 @@ def parse_search_results(markdown):
         if any(term in lower for term in EXCLUDED_TERMS):
             continue
 
+        block_start = matches[index - 1].end() if index > 0 else 0
         block_end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
-        block = markdown[match.start():block_end]
+        block = markdown[block_start:block_end]
         price = parse_price(block)
 
-        image_start = matches[index - 1].end() if index > 0 else 0
+        image_start = block_start
         image_region = markdown[image_start:match.start()]
 
         image_matches = re.findall(
