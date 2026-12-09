@@ -1,6 +1,6 @@
 const tg=window.Telegram?.WebApp;
 if(tg){tg.ready();tg.expand();}
-const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false,reminders:new Set()};
+const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false,sellerFilter:"",reminders:new Set()};
 const $=id=>document.getElementById(id);
 function initData(){return tg?.initData||"";}
 async function api(path,options={}){
@@ -17,6 +17,7 @@ function saleClass(type){return type==="Без аукциона"?"fixed":type===
 function filteredItems(){
   let list=[...state.items],q=state.query.trim().toLowerCase();
   if(q)list=list.filter(x=>[x.title,x.seller,x.price].join(" ").toLowerCase().includes(q));
+  if(state.sellerFilter)list=list.filter(x=>x.seller===state.sellerFilter);
   if(state.filter==="fixed")list=list.filter(x=>x.sale_type==="Без аукциона");
   if(state.filter==="auction")list=list.filter(x=>x.sale_type==="Аукцион");
   return list;
@@ -143,11 +144,17 @@ async function load(){
   state.items=data.items||[];
   state.sellers=data.sellers||[];
   state.reminders=new Set((data.reminders||[]).map(String));
+  const select=$("sellerFilter");
+  select.replaceChildren(new Option("Все продавцы",""));
+  [...new Set([...state.sellers,...state.items.map(x=>x.seller).filter(Boolean)])].sort((a,b)=>a.localeCompare(b)).forEach(s=>select.add(new Option(s,s)));
+  select.value=state.sellerFilter;
+  state.sellerFilter=select.value;
   render();
   renderSellers();
   syncCountdowns();
 }
 function escapeHtml(v){return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;");}
+$("sellerFilter").onchange=e=>{state.sellerFilter=e.target.value;render();};
 $("searchInput").addEventListener("input",e=>{state.query=e.target.value;$("clearSearch").classList.toggle("hidden",!state.query);render();});
 $("clearSearch").onclick=()=>{$("searchInput").value="";state.query="";$("clearSearch").classList.add("hidden");render();};
 $("refreshBtn").onclick=async()=>{try{await load();toast("Обновлено")}catch(e){toast(e.message)}};
