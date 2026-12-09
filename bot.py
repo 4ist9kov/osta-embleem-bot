@@ -5,7 +5,8 @@ import sys
 import time
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
+from bs4 import BeautifulSoup
 
 import requests
 
@@ -212,11 +213,12 @@ def parse_listing_price(markdown, title_start, block_end):
 
 
 
-def fetch_reader(url):
+def fetch_reader(url, html=False):
+    cache_key = (url, html)
     global _reader_last_request
 
     now = time.time()
-    cached = _reader_cache.get(url)
+    cached = _reader_cache.get(cache_key)
     if cached and now - cached["time"] < READER_CACHE_SECONDS:
         return cached["text"]
 
@@ -230,7 +232,7 @@ def fetch_reader(url):
         try:
             response = requests.get(
                 "https://r.jina.ai/" + url,
-                headers=HEADERS,
+                headers={**HEADERS, **({'X-Respond-With': 'html'} if html else {})},
                 timeout=TIMEOUT,
             )
             _reader_last_request = time.time()
@@ -255,7 +257,7 @@ def fetch_reader(url):
 
             response.raise_for_status()
             text = response.text
-            _reader_cache[url] = {
+            _reader_cache[cache_key] = {
                 "time": time.time(),
                 "text": text,
             }
@@ -478,7 +480,8 @@ def enrich_item_sale_type(item):
                 item["sale_type"] = "Без аукциона"
             else:
                 return item
-        item["price"] = price.group(1).replace(",", ".") + " €"
+        if item.get("price_source") != "html" or item.get("price") == "Не указана":
+            item["price"] = price.group(1).replace(",", ".") + " €"
         end = re.search(r"Lõpuaeg:\s*(?:\w+\s+)?(\d{2}\.\d{2}\.\d{4}\s+\d{2}:\d{2}:\d{2})", block)
         if end:
             from datetime import datetime
@@ -490,20 +493,42 @@ def enrich_item_sale_type(item):
     return item
 
 
-def fetch_seller(seller, url):
-    markdown = fetch_reader(url)
-    if "Warning: Target URL returned error" in markdown:
-        raise RuntimeError("Seller page unavailable")
-    items = parse_reader(markdown, seller)
-
-    if not items:
-        lowered = markdown.lower()
-        if "osta.ee" not in lowered:
-            raise RuntimeError("Reader returned unexpected content")
-        if not any(term in lowered for term in TITLE_EMBLEM_TERMS):
-            return {}
-
+def parse_seller_html(html, seller):
+    soup = BeautifulSoup(html, "html.parser")
+    cards = [card for card in soup.select("figure.offer-thumb[data-seller]")
+             if card.get("data-seller", "").casefold() == seller.casefold()]
+    if not cards:
+        raise RuntimeError("No seller HTML cards returned")
+    items = {}
+    for card in cards:
+        title = card.get("data-bs-title", "").strip()
+        if not is_emblem_title(title) or any(t in title.casefold() for t in EXCLUDED_TERMS):
+            continue
+        if "Lõppenud" in card.get_text(" ", strip=True):
+            continue
+        link = card.select_one("a.js-item-link[href]")
+        if not link:
+            continue
+        url = urljoin("https://www.osta.ee/", link["href"])
+        match = re.search(r"-(\d+)\.html$", urlparse(url).path)
+        if not match or urlparse(url).hostname not in ("www.osta.ee", "osta.ee"):
+            continue
+        item_id = match.group(1)
+        price = card.get("data-price", "").replace(",", ".")
+        price = price + " €" if re.fullmatch(r"\d+(?:\.\d{1,2})?", price) else "Не указана"
+        img = card.select_one(".offer-thumb__image img[src]")
+        sale_type = "Аукцион" if card.select_one(".fa-gavel") else "Не удалось определить"
+        items[item_id] = dict(id=item_id, title=title, seller=seller, url=url,
+            image=img.get("src") if img else None, price=price,
+            sale_type=sale_type, ends_at=None, sale_type_version=3, price_source="html")
     return items
+
+
+def fetch_seller(seller, url):
+    html = fetch_reader(url, html=True)
+    if "Warning: Target URL returned error" in html:
+        raise RuntimeError("Seller page unavailable")
+    return parse_seller_html(html, seller)
 
 
 def esc(text):
