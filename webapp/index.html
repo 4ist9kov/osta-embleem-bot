@@ -19,6 +19,7 @@
     </header>
     <main>
       <section class="search-wrap"><div class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Поиск эмблемы..." autocomplete="off"><button id="clearSearch" class="clear hidden">×</button></div></section>
+      <section class="search-wrap"><label for="sellerFilter">Продавец</label><select id="sellerFilter" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:12px;background:var(--card,#fff);color:inherit"><option value="">Все продавцы</option></select></section>
       <section class="chips">
         <button class="chip active" data-filter="all">Все</button>
         <button class="chip" data-filter="fixed">💰 Без аукциона</button>
@@ -41,6 +42,6 @@
   </div>
   <div id="detail" class="sheet hidden"><div class="sheet-backdrop" id="detailBackdrop"></div><div class="sheet-card"><div class="sheet-handle"></div><button id="closeDetail" class="sheet-close">×</button><div id="detailContent"></div></div></div>
   <div id="toast" class="toast"></div>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=2"></script>
 </body>
 </html>
