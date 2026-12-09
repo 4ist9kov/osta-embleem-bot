@@ -71,15 +71,19 @@ def check_sellers(token, chat_id):
             all_items.setdefault(item_id, previous)
     for item_id, item in all_items.items():
         previous = cached_items.get(item_id, {})
+        item["detail_attempt_at"] = previous.get("detail_attempt_at", 0)
         if previous.get("detail_checked_at"):
             for key in ("sale_type", "ends_at", "detail_checked_at"):
                 item[key] = previous.get(key)
+        if previous.get("detail_checked_at") and item.get("price") == "Не указана":
+            item["price"] = previous.get("price", "Не указана")
         if not item.get("image"):
             item["image"] = previous.get("image")
     # Limit detail requests to avoid exhausting Reader quota.
-    pending = sorted(all_items.values(), key=lambda item: item.get("detail_checked_at") or 0)
+    pending = sorted(all_items.values(), key=lambda item: item.get("detail_attempt_at") or 0)
     for item in pending[:3]:
-        if time.time() - (item.get("detail_checked_at") or 0) >= 300:
+        if time.time() - (item.get("detail_attempt_at") or 0) >= 300:
+            item["detail_attempt_at"] = time.time()
             enrich_item_sale_type(item)
     save_items(all_items)
 
