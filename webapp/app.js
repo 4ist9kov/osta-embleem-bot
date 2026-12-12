@@ -71,13 +71,12 @@ function render(){
 
     sellerItems.forEach(item=>{
     const card=document.createElement("article");
+    const ended=isEnded(item);
     card.className="card"+(ended?" ended-card":"");
 
     const image = item.image_proxy
       ? '<img loading="lazy" src="' + escapeHtml(item.image_proxy) + '" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
       : '<div class="placeholder">🇪🇪</div>';
-
-    const ended=isEnded(item);
     const typeLabel = ended ? "⚫ Завершено" :
       item.sale_type==="Аукцион" ? "🔨 Аукцион" :
       item.sale_type==="Без аукциона" ? "💰 Без аукциона" :
