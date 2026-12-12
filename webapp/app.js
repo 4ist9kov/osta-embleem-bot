@@ -53,7 +53,23 @@ function render(){
   const grid=$("catalog");
   grid.innerHTML="";
 
+  const groups=new Map();
   list.forEach(item=>{
+    if(!groups.has(item.seller))groups.set(item.seller,[]);
+    groups.get(item.seller).push(item);
+  });
+
+  groups.forEach((sellerItems,seller)=>{
+    const heading=document.createElement("div");
+    heading.className="seller-section-title";
+    heading.innerHTML="<span>"+escapeHtml(seller)+"</span><small>"+sellerItems.length+" эмблем</small>";
+    grid.appendChild(heading);
+
+    const row=document.createElement("div");
+    row.className="seller-section-grid";
+    grid.appendChild(row);
+
+    sellerItems.forEach(item=>{
     const card=document.createElement("article");
     card.className="card"+(ended?" ended-card":"");
 
@@ -82,7 +98,8 @@ function render(){
       '</div>';
 
     card.onclick=()=>openDetail(item);
-    grid.appendChild(card);
+      row.appendChild(card);
+    });
   });
 }
 
