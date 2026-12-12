@@ -65,43 +65,39 @@ function render(){
     heading.innerHTML="<span>"+escapeHtml(seller)+"</span><small>"+sellerItems.length+" эмблем</small>";
     grid.appendChild(heading);
 
-    const row=document.createElement("div");
-    row.className="seller-section-grid";
-    grid.appendChild(row);
-
     sellerItems.forEach(item=>{
-    const card=document.createElement("article");
-    const ended=isEnded(item);
-    card.className="card"+(ended?" ended-card":"");
+      const card=document.createElement("article");
+      const ended=isEnded(item);
+      card.className="card"+(ended?" ended-card":"");
 
-    const image = item.image_proxy
-      ? '<img loading="lazy" src="' + escapeHtml(item.image_proxy) + '" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
-      : '<div class="placeholder">🇪🇪</div>';
-    const typeLabel = ended ? "⚫ Завершено" :
-      item.sale_type==="Аукцион" ? "🔨 Аукцион" :
-      item.sale_type==="Без аукциона" ? "💰 Без аукциона" :
-      "❔ Не определено";
+      const image = item.image_proxy
+        ? '<img loading="lazy" src="' + escapeHtml(item.image_proxy) + '" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
+        : '<div class="placeholder">🇪🇪</div>';
 
-    const priceIcon = item.sale_type==="Аукцион" ? "🔨 " : "💰 ";
+      const typeLabel = ended ? "⚫ Завершено" :
+        item.sale_type==="Аукцион" ? "🔨 Аукцион" :
+        item.sale_type==="Без аукциона" ? "💰 Без аукциона" :
+        "❔ Не определено";
 
-    card.innerHTML =
-      '<div class="thumb">' +
-        image +
-        '<div class="badge ' + saleClass(item.sale_type) + '">' + typeLabel + '</div>' +
-      '</div>' +
-      '<div class="card-body">' +
-        '<div class="card-title">' + escapeHtml(item.title) + '</div>' +
-        '<div class="card-meta">' + escapeHtml(item.seller) + '</div>' +
-        '<div class="price">' + priceIcon + escapeHtml(item.price) + '</div>' +
-        (item.ends_at ? '<div class="card-countdown" data-ends-at="'+item.ends_at+'">'+remainingText(item.ends_at)+'</div>' : '') +
-      '</div>';
+      const priceIcon = item.sale_type==="Аукцион" ? "🔨 " : "💰 ";
 
-    card.onclick=()=>openDetail(item);
-      row.appendChild(card);
+      card.innerHTML =
+        '<div class="thumb">' +
+          image +
+          '<div class="badge ' + saleClass(item.sale_type) + '">' + typeLabel + '</div>' +
+        '</div>' +
+        '<div class="card-body">' +
+          '<div class="card-title">' + escapeHtml(item.title) + '</div>' +
+          '<div class="card-meta">' + escapeHtml(item.seller) + '</div>' +
+          '<div class="price">' + priceIcon + escapeHtml(item.price) + '</div>' +
+          (item.ends_at ? '<div class="card-countdown" data-ends-at="'+item.ends_at+'">'+remainingText(item.ends_at)+'</div>' : '') +
+        '</div>';
+
+      card.onclick=()=>openDetail(item);
+      grid.appendChild(card);
     });
   });
 }
-
 function renderSellers(){
   $("sellerPanel").classList.toggle("hidden",!state.sellerMode);
   if(!state.sellerMode)return;
