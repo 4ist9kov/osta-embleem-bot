@@ -1,6 +1,6 @@
 const tg=window.Telegram?.WebApp;
 if(tg){tg.ready();tg.expand();}
-const state={items:[],sellers:[],filter:"all",query:"",sellerMode:false,sellerFilter:"",reminders:new Set()};
+const state={items:[],sellers:[],filter:"all",statusFilter:"active",query:"",sellerMode:false,sellerFilter:"",reminders:new Set()};
 const $=id=>document.getElementById(id);
 function initData(){return tg?.initData||"";}
 async function api(path,options={}){
@@ -14,10 +14,15 @@ async function api(path,options={}){
 function toast(msg){const e=$("toast");e.textContent=msg;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),1800);}
 function saleBadge(type){return type==="Без аукциона"?"💰 Без аукциона":type==="Аукцион"?"🔨 Аукцион":"❔ Не определено";}
 function saleClass(type){return type==="Без аукциона"?"fixed":type==="Не удалось определить"?"unknown":"";}
+function isEnded(item){
+  return item.status==="Завершено" || (item.ends_at && Number(item.ends_at)<=Math.floor(Date.now()/1000));
+}
 function filteredItems(){
   let list=[...state.items],q=state.query.trim().toLowerCase();
   if(q)list=list.filter(x=>[x.title,x.seller,x.price].join(" ").toLowerCase().includes(q));
   if(state.sellerFilter)list=list.filter(x=>x.seller===state.sellerFilter);
+  if(state.statusFilter==="active")list=list.filter(x=>!isEnded(x));
+  if(state.statusFilter==="ended")list=list.filter(x=>isEnded(x));
   if(state.filter==="fixed")list=list.filter(x=>x.sale_type==="Без аукциона");
   if(state.filter==="auction")list=list.filter(x=>x.sale_type==="Аукцион");
   return list;
@@ -50,13 +55,14 @@ function render(){
 
   list.forEach(item=>{
     const card=document.createElement("article");
-    card.className="card";
+    card.className="card"+(ended?" ended-card":"");
 
     const image = item.image_proxy
       ? '<img loading="lazy" src="' + escapeHtml(item.image_proxy) + '" alt="' + escapeHtml(item.title) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">'
       : '<div class="placeholder">🇪🇪</div>';
 
-    const typeLabel =
+    const ended=isEnded(item);
+    const typeLabel = ended ? "⚫ Завершено" :
       item.sale_type==="Аукцион" ? "🔨 Аукцион" :
       item.sale_type==="Без аукциона" ? "💰 Без аукциона" :
       "❔ Не определено";
@@ -158,6 +164,12 @@ $("sellerFilter").onchange=e=>{state.sellerFilter=e.target.value;render();};
 $("searchInput").addEventListener("input",e=>{state.query=e.target.value;$("clearSearch").classList.toggle("hidden",!state.query);render();});
 $("clearSearch").onclick=()=>{$("searchInput").value="";state.query="";$("clearSearch").classList.add("hidden");render();};
 $("refreshBtn").onclick=async()=>{try{await load();toast("Обновлено")}catch(e){toast(e.message)}};
+document.querySelectorAll(".status-chip").forEach(chip=>chip.onclick=()=>{
+  document.querySelectorAll(".status-chip").forEach(x=>x.classList.remove("active"));
+  chip.classList.add("active");
+  state.statusFilter=chip.dataset.status;
+  render();
+});
 document.querySelectorAll(".chip").forEach(chip=>chip.onclick=()=>{document.querySelectorAll(".chip").forEach(x=>x.classList.remove("active"));chip.classList.add("active");state.filter=chip.dataset.filter;if(state.filter==="seller"){state.sellerMode=true;state.filter="all";renderSellers()}else{state.sellerMode=false;renderSellers();render()}});
 document.querySelectorAll(".nav-item").forEach(btn=>btn.onclick=()=>{document.querySelectorAll(".nav-item").forEach(x=>x.classList.remove("active"));btn.classList.add("active");const n=btn.dataset.nav;if(n==="catalog"){state.sellerMode=false;state.filter="all"}else if(n==="fixed"){state.sellerMode=false;state.filter="fixed"}else{state.sellerMode=true;state.filter="all"}renderSellers();render();window.scrollTo({top:0,behavior:"smooth"})});
 $("detailBackdrop").onclick=closeDetail;$("closeDetail").onclick=closeDetail;
