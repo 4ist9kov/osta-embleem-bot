@@ -487,6 +487,7 @@ def enrich_item_sale_type(item):
             from datetime import datetime
             from zoneinfo import ZoneInfo
             item["ends_at"] = int(datetime.strptime(end.group(1), "%d.%m.%Y %H:%M:%S").replace(tzinfo=ZoneInfo("Europe/Tallinn")).timestamp())
+        item["status"] = "Завершено" if item.get("ends_at") and item["ends_at"] <= time.time() else "Активно"
         item["detail_checked_at"] = time.time()
     except Exception as exc:
         print("Listing detail fetch failed:", item.get("id"), exc)
@@ -504,8 +505,7 @@ def parse_seller_html(html, seller):
         title = card.get("data-bs-title", "").strip()
         if not is_emblem_title(title) or any(t in title.casefold() for t in EXCLUDED_TERMS):
             continue
-        if "Lõppenud" in card.get_text(" ", strip=True):
-            continue
+        card_text = card.get_text(" ", strip=True)
         link = card.select_one("a.js-item-link[href]")
         if not link:
             continue
@@ -516,11 +516,19 @@ def parse_seller_html(html, seller):
         item_id = match.group(1)
         price = card.get("data-price", "").replace(",", ".")
         price = price + " €" if re.fullmatch(r"\d+(?:\.\d{1,2})?", price) else "Не указана"
-        img = card.select_one(".offer-thumb__image img[src]")
-        sale_type = "Аукцион" if card.select_one(".fa-gavel") else "Не удалось определить"
+        img = card.select_one(".offer-thumb__image img[src], .offer-thumb__image img[data-src]")
+        image_url = None
+        if img:
+            image_url = img.get("src") or img.get("data-src")
+            if not image_url:
+                srcset = img.get("srcset", "")
+                if srcset:
+                    image_url = srcset.split(",")[-1].strip().split(" ")[0]
+        sale_type = "Аукцион" if card.select_one(".fa-gavel") else ("Без аукциона" if re.search(r"(?i)OstaKohe", card_text) else "Не удалось определить")
+        status = "Завершено" if "Lõppenud" in card_text.casefold() else "Активно"
         items[item_id] = dict(id=item_id, title=title, seller=seller, url=url,
-            image=img.get("src") if img else None, price=price,
-            sale_type=sale_type, ends_at=None, sale_type_version=3, price_source="html")
+            image=image_url, price=price, sale_type=sale_type, status=status,
+            ends_at=None, sale_type_version=4, price_source="html")
     return items
 
 
@@ -1231,7 +1239,7 @@ def send_new_item(token, chat_id, item):
         item = enrich_item_sale_type(item)
 
     sale_type = item.get("sale_type", "Не удалось определить")
-    if sale_type != "Без аукциона":
+    if sale_type not in {"Без аукциона", "Аукцион"}:
         print(
             "No text notification:",
             item.get("id"),
@@ -1245,7 +1253,7 @@ def send_new_item(token, chat_id, item):
         f"👤 <b>Продавец:</b> {esc(item.get('seller', 'Osta.ee'))}\n"
         f"🏷 <b>Название:</b> {esc(item.get('title', 'Без названия'))}\n"
         f"💶 <b>Цена:</b> {esc(item.get('price', 'Не указана'))}\n"
-        f"💰 <b>Продажа:</b> Без аукциона\n"
+        f"💰 <b>Продажа:</b> {esc(sale_type)}\n"
         f"📦 <b>Лот:</b> <code>{esc(item.get('id', ''))}</code>\n\n"
         f'🔗 <a href="{item["url"]}">Открыть объявление</a>'
     )
