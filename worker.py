@@ -91,6 +91,8 @@ def check_sellers(token, chat_id):
         item for item_id, item in all_items.items()
         if item_id not in seen
         and item.get("sale_type") in {"Без аукциона", "Аукцион"}
+        and item.get("status", "Активно") != "Завершено"
+        and not (item.get("ends_at") and item["ends_at"] <= time.time())
     ]
 
     for item in new_items:
